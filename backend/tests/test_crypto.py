@@ -62,3 +62,34 @@ def test_garbage_token_raises(tmp_path):
 def test_mask_secret():
     assert mask_secret("sk-ant-api03-a3F9") == "••••a3F9"
     assert mask_secret("kisa") == "••••"
+
+
+def test_master_key_concurrent_creation_single_winner(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        keys = list(ex.map(lambda _: load_or_create_master_key(tmp_path), range(16)))
+    assert len(set(keys)) == 1
+    assert (tmp_path / "master.key").read_bytes() == keys[0]
+    assert [p.name for p in tmp_path.iterdir()] == ["master.key"]  # no temp files left
+
+
+def test_master_key_never_partially_visible(tmp_path, monkeypatch):
+    # The final path must appear only via an atomic link of a fully written file.
+    seen = []
+    real_link = os.link
+
+    def spy(src, dst, *a, **kw):
+        seen.append(len(open(src, "rb").read()))
+        return real_link(src, dst, *a, **kw)
+
+    monkeypatch.setattr(os, "link", spy)
+    load_or_create_master_key(tmp_path)
+    assert seen == [32]
+
+
+def test_encrypt_decrypt_reject_wrong_size_key():
+    with pytest.raises(ValueError, match="32"):
+        encrypt(b"short", "x")
+    with pytest.raises(ValueError, match="32"):
+        decrypt(b"short", "AAAAAAAAAAAAAAAAAAAAAAAAAAAA")

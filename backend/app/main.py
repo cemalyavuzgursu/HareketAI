@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import router as auth_router
 from app.db import get_db
+from app.integrations.router import router as integrations_router
 from app.org.router import departments_router, roles_router
 from app.setup.router import router as setup_router
 from app.users.router import router as users_router
@@ -37,6 +38,7 @@ def create_app() -> FastAPI:
     app.include_router(departments_router)
     app.include_router(roles_router)
     app.include_router(users_router)
+    app.include_router(integrations_router)
 
     @app.get("/api/health")
     async def health(db: AsyncSession = Depends(get_db)) -> dict[str, str]:
