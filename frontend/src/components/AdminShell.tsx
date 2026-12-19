@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import AuthGate, { useMe } from "./AuthGate";
 import { secondaryButton } from "./ui";
-import { api } from "@/lib/api";
+import { logout as endSession } from "@/lib/api";
 
 const NAV = [
   { href: "/admin", label: "Gösterge" },
@@ -20,7 +20,7 @@ function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
 
   async function logout() {
-    await api("/auth/logout", { method: "POST" });
+    await endSession();
     router.replace("/login");
   }
 

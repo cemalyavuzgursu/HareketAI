@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Card, ErrorBox, Field, inputClass, primaryButton } from "@/components/ui";
-import { api, ApiError, type Me } from "@/lib/api";
+import { api, ApiError, sessionCookieWorks, type Me } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 
 export default function LoginPage() {
@@ -19,6 +19,11 @@ export default function LoginPage() {
     setError(null);
     try {
       const me = await api<Me>("/auth/login", { method: "POST", body: { email, password } });
+      if (!(await sessionCookieWorks())) {
+        setError(errorMessage("session_cookie_missing"));
+        setBusy(false);
+        return;
+      }
       router.replace(me.system_role === "admin" ? "/admin" : "/");
     } catch (err) {
       setError(errorMessage(err instanceof ApiError ? err.code : "unknown"));

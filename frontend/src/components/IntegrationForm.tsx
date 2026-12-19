@@ -98,7 +98,7 @@ export default function IntegrationForm({
           {errorMessage(view.error)}
         </p>
       )}
-      {view.fields.map((f) => (
+      {view.fields.map((f, i) => (
         <Field key={f.name} label={f.label}>
           {f.options ? (
             <select
@@ -116,7 +116,11 @@ export default function IntegrationForm({
             <input
               className={inputClass}
               type={f.secret ? "password" : "text"}
-              autoComplete="off"
+              // Parola yöneticileri bu alanları hesap bilgisi sanıp doldurmasın.
+              name={`${integrationKey}-setting-${i}`}
+              autoComplete={f.secret ? "new-password" : "off"}
+              data-1p-ignore
+              data-lpignore="true"
               value={values[f.name] ?? ""}
               placeholder={
                 f.secret && f.masked

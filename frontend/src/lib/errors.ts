@@ -19,6 +19,12 @@ const MESSAGES: Record<string, string> = {
   unknown_department: "Seçilen departman bulunamadı.",
   unknown_role: "Seçilen rol bulunamadı.",
   not_local_user: "Bu işlem yalnızca yerel hesaplar için geçerli.",
+  invalid_value: "Değer geçersiz karakterler içeriyor (boşluk, görünmeyen karakter vb.).",
+  master_key_invalid:
+    "Sunucudaki şifreleme anahtarı dosyası bozuk veya erişilemiyor. Sistem yöneticisine başvurun.",
+  // yalnızca arayüzde üretilir (giriş/kurulum sonrası /auth/me 401)
+  session_cookie_missing:
+    "Oturum çerezi kaydedilemedi. HTTPS kullanmıyorsanız .env dosyasında COOKIE_SECURE=false olmalı.",
 };
 
 export function errorMessage(code: string): string {

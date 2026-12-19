@@ -16,17 +16,17 @@ function badge(i: IntegrationSummary) {
 
 export default function AdminDashboardPage() {
   const [integrations, setIntegrations] = useState<IntegrationSummary[]>([]);
-  const [userCount, setUserCount] = useState<number | null>(null);
+  const [activeUsers, setActiveUsers] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
       api<IntegrationSummary[]>("/admin/integrations"),
-      api<unknown[]>("/admin/users"),
+      api<{ is_active: boolean }[]>("/admin/users"),
     ])
       .then(([ints, users]) => {
         setIntegrations(ints);
-        setUserCount(users.length);
+        setActiveUsers(users.filter((u) => u.is_active).length);
       })
       .catch((e) => setError(errorMessage(e instanceof ApiError ? e.code : "unknown")));
   }, []);
@@ -49,8 +49,8 @@ export default function AdminDashboardPage() {
             </Section>
           );
         })}
-        <Section title="Kullanıcılar">
-          <p className="text-3xl font-semibold">{userCount ?? "…"}</p>
+        <Section title="Aktif kullanıcı">
+          <p className="text-3xl font-semibold">{activeUsers ?? "…"}</p>
         </Section>
       </div>
     </div>

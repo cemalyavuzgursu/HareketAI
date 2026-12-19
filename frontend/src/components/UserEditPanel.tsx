@@ -45,6 +45,8 @@ export default function UserEditPanel({
       await api(`/admin/users/${user.id}`, { method: "PATCH", body: changes });
       // Kendi şifresini değiştiren admin'in oturumu sunucuda kapanır.
       if (changes.password && user.id === me.id) return router.replace("/login");
+      // Kendi admin yetkisini kaldıran kullanıcı yönetim panelinde kalamaz.
+      if (changes.system_role === "user" && user.id === me.id) return router.replace("/");
       onDone();
     } catch (err) {
       setError(errorMessage(err instanceof ApiError ? err.code : "unknown"));

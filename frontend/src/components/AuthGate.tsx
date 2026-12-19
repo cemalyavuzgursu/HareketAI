@@ -32,7 +32,7 @@ export default function AuthGate({
       try {
         const status = await api<{ needs_admin: boolean }>("/setup/status");
         if (status.needs_admin) return router.replace("/setup");
-        const current = await api<Me>("/auth/me");
+        const current = await api<Me>("/auth/me", { noAuthRedirect: true });
         if (require === "admin" && current.system_role !== "admin") {
           return router.replace("/");
         }

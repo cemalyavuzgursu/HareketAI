@@ -4,14 +4,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AuthGate, { useMe } from "@/components/AuthGate";
 import { Card, secondaryButton } from "@/components/ui";
-import { api } from "@/lib/api";
+import { logout as endSession } from "@/lib/api";
 
 function Home() {
   const me = useMe();
   const router = useRouter();
 
   async function logout() {
-    await api("/auth/logout", { method: "POST" });
+    await endSession();
     router.replace("/login");
   }
 

@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Card, ErrorBox, Field, inputClass, primaryButton } from "@/components/ui";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, sessionCookieWorks } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 
 export default function SetupPage() {
@@ -36,6 +36,11 @@ export default function SetupPage() {
         method: "POST",
         body: { email, full_name: fullName, password },
       });
+      if (!(await sessionCookieWorks())) {
+        setError(errorMessage("session_cookie_missing"));
+        setBusy(false);
+        return;
+      }
       router.replace("/setup/microsoft");
     } catch (err) {
       setError(errorMessage(err instanceof ApiError ? err.code : "unknown"));
