@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import router as auth_router
 from app.db import get_db
+from app.setup.router import router as setup_router
 
 CSRF_HEADER = "x-requested-with"
 CSRF_VALUE = "hareket-ai"
@@ -25,6 +26,7 @@ def create_app() -> FastAPI:
         return await call_next(request)
 
     app.include_router(auth_router)
+    app.include_router(setup_router)
 
     @app.get("/api/health")
     async def health(db: AsyncSession = Depends(get_db)) -> dict[str, str]:
