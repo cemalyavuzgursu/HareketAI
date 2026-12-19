@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -155,3 +156,45 @@ async def test_mutation_without_csrf_header_403():
 async def test_admin_client_is_isolated_from_client(client, admin_client):
     assert (await admin_client.get("/api/auth/me")).json()["system_role"] == "admin"
     assert (await client.get("/api/auth/me")).status_code == 401
+
+
+async def _client_from(ip):
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=(ip, 123)),
+        base_url="http://test",
+        headers={"X-Requested-With": "hareket-ai"},
+    )
+
+
+async def test_lockout_is_per_ip_not_per_email(db):
+    await make_user(db, "ali@x.com")
+    attacker = await _client_from("1.2.3.4")
+    victim = await _client_from("5.6.7.8")
+    async with attacker, victim:
+        for _ in range(5):
+            r = await attacker.post("/api/auth/login", json={"email": "ali@x.com", "password": "x"})
+            assert r.status_code == 401
+        r = await attacker.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+        assert r.status_code == 429
+        r = await victim.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+        assert r.status_code == 200
+    ips = {a.ip for a in (await db.execute(select(LoginAttempt))).scalars()}
+    assert ips == {"1.2.3.4", "5.6.7.8"}
+
+
+async def test_concurrent_burst_cannot_exceed_5_guesses(db):
+    await make_user(db, "ali@x.com")
+    c = await _client_from("1.2.3.4")
+    async with c:
+        results = await asyncio.gather(
+            *[
+                c.post("/api/auth/login", json={"email": "ali@x.com", "password": "x"})
+                for _ in range(10)
+            ]
+        )
+    codes = sorted(r.status_code for r in results)
+    assert codes == [401] * 5 + [429] * 5
+    failures = (
+        await db.execute(select(LoginAttempt).where(LoginAttempt.success.is_(False)))
+    ).scalars().all()
+    assert len(failures) == 5

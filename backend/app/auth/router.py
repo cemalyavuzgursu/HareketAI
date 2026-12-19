@@ -3,8 +3,9 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.config import get_settings
 from app.db import get_db
@@ -67,8 +68,17 @@ def _invalid_credentials() -> HTTPException:
 
 
 @router.post("/login", response_model=MeOut)
-async def login(body: LoginIn, response: Response, db: AsyncSession = Depends(get_db)) -> MeOut:
+async def login(
+    body: LoginIn, request: Request, response: Response, db: AsyncSession = Depends(get_db)
+) -> MeOut:
     email = normalize_email(body.email)
+    ip = request.client.host if request.client else ""
+
+    # Serialize attempts per (email, ip): count -> verify -> insert happen under this
+    # transaction-scoped lock, released on commit/rollback.
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"login:{email}|{ip}"}
+    )
 
     # Lockout is checked before any password verification.
     failures = (
@@ -77,23 +87,25 @@ async def login(body: LoginIn, response: Response, db: AsyncSession = Depends(ge
             .select_from(LoginAttempt)
             .where(
                 LoginAttempt.email == email,
+                LoginAttempt.ip == ip,
                 LoginAttempt.success.is_(False),
                 LoginAttempt.at > func.now() - ATTEMPT_WINDOW,
             )
         )
     ).scalar_one()
     if failures >= MAX_FAILED_ATTEMPTS:
+        await db.rollback()
         raise HTTPException(status_code=429, detail="too_many_attempts")
 
     user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
     if user is not None and user.password_hash:
-        ok = verify_password(user.password_hash, body.password)
+        ok = await run_in_threadpool(verify_password, user.password_hash, body.password)
     else:
-        verify_password(_DUMMY_HASH, body.password)
+        await run_in_threadpool(verify_password, _DUMMY_HASH, body.password)
         ok = False
     ok = ok and user is not None and user.is_active
 
-    db.add(LoginAttempt(email=email, success=ok))
+    db.add(LoginAttempt(email=email, ip=ip, success=ok))
     if not ok:
         await db.commit()
         raise _invalid_credentials()
