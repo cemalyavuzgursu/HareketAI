@@ -89,7 +89,12 @@ test("AI anahtarı kaydedilir, maskelenir, boş kaydetmek silmez", async ({ page
   const claude = page.getByRole("region", { name: "Claude (AI)" });
   const key = claude.getByLabel("API anahtarı");
   await key.fill("sk-ant-test-0000a3F9");
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith("/api/admin/integrations/anthropic") && r.request().method() === "PUT",
+  );
   await claude.getByRole("button", { name: "Kaydet" }).click();
+  expect((await saved).status()).toBe(200);
+  await expect(key).toHaveAttribute("placeholder", /••••a3F9/);
 
   await page.reload();
   await page.waitForLoadState("networkidle");
@@ -108,4 +113,70 @@ test("AI anahtarı kaydedilir, maskelenir, boş kaydetmek silmez", async ({ page
   await open(page, "/admin");
   const card = page.getByRole("region", { name: "Claude (AI)" });
   await expect(card.getByText("Yapılandırıldı", { exact: true })).toBeVisible();
+});
+
+test("entegrasyon sayfası: yedekleme notu ve geçersiz karakter uyarısı", async ({ page }) => {
+  await open(page, "/admin/integrations");
+  await expect(page.getByRole("note")).toContainText("master.key dosyasıyla şifrelenir");
+  const claude = page.getByRole("region", { name: "Claude (AI)" });
+  const key = claude.getByLabel("API anahtarı");
+  await expect(key).toHaveAttribute("autocomplete", "new-password");
+  await key.fill("sk-ant-test\u200b0000a3F9");
+  await claude.getByRole("button", { name: "Kaydet" }).click();
+  await expect(claude.getByText("Değer geçersiz karakterler içeriyor")).toBeVisible();
+});
+
+test("gösterge aktif kullanıcıları sayar", async ({ page, request }) => {
+  const res = await request.post("/api/admin/users", {
+    headers: HEADERS,
+    data: { email: "pasif@example.com", full_name: "Pasif Kişi", password: PASSWORD },
+  });
+  const user = await res.json();
+  await request.patch(`/api/admin/users/${user.id}`, { headers: HEADERS, data: { is_active: false } });
+  await open(page, "/admin");
+  await expect(page.getByRole("region", { name: "Aktif kullanıcı" })).toContainText("1");
+});
+
+test("çıkış isteği başarısız olsa da giriş sayfasına döner", async ({ page }) => {
+  await open(page, "/admin");
+  await page.route("**/api/auth/logout", (route) => route.abort());
+  await page.getByRole("button", { name: "Çıkış yap" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+});
+
+test("oturum düşünce giriş sayfasına yönlendirir", async ({ page }) => {
+  await open(page, "/admin/org");
+  await page.context().clearCookies();
+  const departments = page.getByRole("region", { name: "Departmanlar" });
+  await departments.getByLabel("Yeni departman").fill("Satış");
+  await departments.getByRole("button", { name: "Ekle" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+});
+
+test("kendi admin yetkisini kaldıran ana sayfaya gider", async ({ page, request }) => {
+  await request.post("/api/admin/users", {
+    headers: HEADERS,
+    data: { email: "admin2@example.com", full_name: "İkinci Admin", password: PASSWORD, system_role: "admin" },
+  });
+  await open(page, "/admin/users");
+  await page.getByRole("row", { name: /admin@example\.com/ }).getByRole("button", { name: "Düzenle" }).click();
+  const panel = page.getByRole("region", { name: "Kullanıcıyı düzenle" });
+  await panel.getByLabel("Yetki").selectOption("user");
+  await panel.getByRole("button", { name: "Kaydet" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByText("Hoş geldiniz")).toBeVisible();
+});
+
+test("oturum çerezi yerleşmezse uyarı gösterilir", async ({ page }) => {
+  await page.context().clearCookies();
+  await page.route("**/api/auth/me", (route) =>
+    route.fulfill({ status: 401, contentType: "application/json", body: '{"detail":"not_authenticated"}' }),
+  );
+  await page.goto("/login");
+  await page.waitForLoadState("networkidle");
+  await page.getByLabel("E-posta").fill(ADMIN);
+  await page.getByLabel("Şifre").fill(PASSWORD);
+  await page.getByRole("button", { name: "Giriş yap" }).click();
+  await expect(page.getByText("Oturum çerezi kaydedilemedi.")).toBeVisible();
+  await expect(page).toHaveURL(/\/login$/);
 });

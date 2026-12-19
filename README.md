@@ -17,6 +17,8 @@ koda veya komut satırına yazılmaz. Panelde kaydedilen anahtarlar şifreli sak
 - **İstemci IP'si:** Giriş denemesi sınırı gerçek istemci IP'sine bağlıdır. Linux sunucuda IPv4 ile yayınlanan portlar kaynak IP'yi korur.
   Sunucuya IPv6 ile erişiliyorsa `/etc/docker/daemon.json` içine `"userland-proxy": false` ekleyip Docker'ı yeniden başlatın
   (ya da portları IPv6'da yayınlamayın). Docker Desktop (Windows/Mac) istemci IP'lerini gizler; yalnızca geliştirme için kullanın.
+  Sınırlar (15 dakikalık pencere): aynı e-posta + IP için 5, aynı IP'den tüm hesaplar için toplam 30 hatalı deneme.
+  Son 30 gün içinde o IP'den başarıyla giriş yapmış kullanıcılar IP toplam sınırından muaftır (VPN/NAT arkasındaki ofisler için).
 
 ## Kurulum
 
