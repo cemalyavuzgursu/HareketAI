@@ -1,0 +1,41 @@
+name: hareketai-dev
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: hareket
+      POSTGRES_PASSWORD: hareket
+      POSTGRES_DB: hareket
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./docker/db-init:/docker-entrypoint-initdb.d:ro
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hareket -d hareket"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    command: uvicorn app.main:app --reload --host 0.0.0.0
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://hareket:hareket@db:5432/hareket
+      TEST_DATABASE_URL: postgresql+asyncpg://hareket:hareket@db:5432/hareket_test
+      APP_ENV: dev
+      COOKIE_SECURE: "false"
+      DATA_DIR: /data
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+      - api-data:/data
+
+volumes:
+  db-data:
+  api-data:
