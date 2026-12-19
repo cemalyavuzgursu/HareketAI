@@ -12,7 +12,11 @@ koda veya komut satırına yazılmaz. Panelde kaydedilen anahtarlar şifreli sak
 - Minimum: 4 vCPU, 8 GB RAM, 100 GB disk. Önerilen: 8 vCPU, 16 GB RAM. GPU gerekmez.
 - 80 (ve HTTPS için 443) numaralı portlar boş olmalıdır.
 - Yığın `10.251.0.0/24` iç Docker ağını kullanır; bu aralık makinenizdeki başka bir ağla çakışıyorsa
-  `docker-compose.yml` içinde alt ağı ve proxy adresini (`10.251.0.250`, iki yerde) birlikte değiştirin.
+  `docker-compose.yml` içinde `subnet`, `ip_range`, proxy `ipv4_address` ve api'nin `--forwarded-allow-ips` değerini **birlikte** değiştirin
+  (proxy adresi `ip_range` dışında kalmalıdır; X-Forwarded-For yalnızca bu adresten güvenilir sayılır).
+- **İstemci IP'si:** Giriş denemesi sınırı gerçek istemci IP'sine bağlıdır. Linux sunucuda IPv4 ile yayınlanan portlar kaynak IP'yi korur.
+  Sunucuya IPv6 ile erişiliyorsa `/etc/docker/daemon.json` içine `"userland-proxy": false` ekleyip Docker'ı yeniden başlatın
+  (ya da portları IPv6'da yayınlamayın). Docker Desktop (Windows/Mac) istemci IP'lerini gizler; yalnızca geliştirme için kullanın.
 
 ## Kurulum
 
@@ -43,8 +47,8 @@ HTTPS kurulmadan `COOKIE_SECURE=true` bırakılırsa düz HTTP'de giriş yapıla
   dosya kaybolursa kayıtlı anahtarlar çözülemez ve hepsini yeniden girmeniz gerekir. Yedek almak için:
   `docker compose cp api:/data/master.key ./master.key.yedek` (dosyayı güvenli bir yerde saklayın, depoya koymayın).
 - Veritabanı `db-data` volume'unda durur; düzenli `pg_dump` alın: `docker compose exec db pg_dump -U hareket hareket > yedek.sql`.
-- `POSTGRES_PASSWORD` yalnızca veritabanı volume'u **ilk oluşturulurken** uygulanır (başlangıç betikleri de yalnızca taze volume'da çalışır).
-  Sonradan `.env` içindeki şifreyi değiştirmek veritabanı şifresini değiştirmez.
+- `POSTGRES_PASSWORD` yalnızca `db-data` volume'u **ilk oluşturulurken** etkilidir; sonradan `.env` içindeki şifreyi değiştirmek
+  veritabanı şifresini değiştirmez. (Geliştirme yığınındaki `docker/db-init` başlangıç betikleri de yalnızca taze volume'da çalışır; üretim yığını başlangıç betiği bağlamaz.)
 - `docker compose down -v` tüm volume'ları (veritabanı ve `master.key` dahil) siler. Üretimde `-v` kullanmayın.
 
 ### Güncelleme

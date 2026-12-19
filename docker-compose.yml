@@ -82,3 +82,5 @@ networks:
     ipam:
       config:
         - subnet: 10.251.0.0/24
+          # Dinamik adresler .128'in altında kalır; sabit proxy adresi (.250) başka konteynere verilemez.
+          ip_range: 10.251.0.0/25
