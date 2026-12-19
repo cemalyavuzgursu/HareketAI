@@ -75,8 +75,22 @@ async def test_weak_password_422(client, db):
 async def test_empty_full_name_422(client):
     r = await client.post("/api/setup/admin", json={**BODY, "full_name": "   "})
     assert r.status_code == 422
+    assert r.json() == {"detail": "invalid_input"}
 
 
 async def test_invalid_email_422(client):
     r = await client.post("/api/setup/admin", json={**BODY, "email": "not-an-email"})
     assert r.status_code == 422
+    assert r.json() == {"detail": "invalid_input"}
+
+
+async def test_setup_done_skips_hashing(client, monkeypatch):
+    assert (await client.post("/api/setup/admin", json=BODY)).status_code == 201
+
+    def boom(_):
+        raise AssertionError("hash_password must not be called")
+
+    monkeypatch.setattr("app.setup.router.hash_password", boom)
+    r = await client.post("/api/setup/admin", json={**BODY, "email": "o@example.com"})
+    assert r.status_code == 409
+    assert r.json() == {"detail": "setup_already_done"}

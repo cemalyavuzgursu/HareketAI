@@ -1,4 +1,5 @@
 from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +15,10 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Hareket AI")
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request: Request, exc: RequestValidationError):
+        return JSONResponse({"detail": "invalid_input"}, status_code=422)
 
     @app.middleware("http")
     async def csrf_guard(request: Request, call_next):

@@ -44,6 +44,11 @@ async def setup_status(db: AsyncSession = Depends(get_db)) -> dict[str, bool]:
 async def create_first_admin(
     body: SetupAdminIn, response: Response, db: AsyncSession = Depends(get_db)
 ) -> MeOut:
+    # Cheap unlocked pre-check so a finished setup never pays for argon2 (unauthenticated
+    # endpoint). The locked re-check below stays the authority.
+    if await _user_count(db) > 0:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="setup_already_done")
     validate_password_strength(body.password)
     # Hash before taking the lock so the critical section stays short.
     password_hash = await run_in_threadpool(hash_password, body.password)
