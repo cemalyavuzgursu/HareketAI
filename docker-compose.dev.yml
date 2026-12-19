@@ -39,3 +39,9 @@ services:
 volumes:
   db-data:
   api-data:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.250.0.0/24
