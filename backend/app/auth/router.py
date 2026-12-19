@@ -1,3 +1,4 @@
+import ipaddress
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -22,11 +23,25 @@ from app.text import normalize_email
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-MAX_FAILED_ATTEMPTS = 5
+MAX_FAILED_PER_EMAIL_IP = 5
+MAX_FAILED_PER_EMAIL = 50
 ATTEMPT_WINDOW = timedelta(minutes=15)
 
 # Verified against for unknown/passwordless accounts so response time doesn't leak existence.
 _DUMMY_HASH = hash_password("dummy-password-for-timing")
+
+
+def client_key(host: str | None) -> str:
+    """IPv4: full address. IPv6: its /64 network. Empty/unparseable: ''."""
+    if not host:
+        return ""
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return ""
+    if addr.version == 6:
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
 
 
 class IdName(BaseModel):
@@ -72,28 +87,27 @@ async def login(
     body: LoginIn, request: Request, response: Response, db: AsyncSession = Depends(get_db)
 ) -> MeOut:
     email = normalize_email(body.email)
-    ip = request.client.host if request.client else ""
+    ip = client_key(request.client.host if request.client else None)
 
-    # Serialize attempts per (email, ip): count -> verify -> insert happen under this
-    # transaction-scoped lock, released on commit/rollback.
-    await db.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"login:{email}|{ip}"}
+    # Serialize all attempts for this email: both counts -> verify -> insert run in one
+    # transaction under this lock (released on commit/rollback).
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"login:{email}"})
+
+    # Lockouts are checked before any password verification.
+    window = (
+        LoginAttempt.email == email,
+        LoginAttempt.success.is_(False),
+        LoginAttempt.at > func.now() - ATTEMPT_WINDOW,
     )
-
-    # Lockout is checked before any password verification.
-    failures = (
+    per_email = (
+        await db.execute(select(func.count()).select_from(LoginAttempt).where(*window))
+    ).scalar_one()
+    per_email_ip = (
         await db.execute(
-            select(func.count())
-            .select_from(LoginAttempt)
-            .where(
-                LoginAttempt.email == email,
-                LoginAttempt.ip == ip,
-                LoginAttempt.success.is_(False),
-                LoginAttempt.at > func.now() - ATTEMPT_WINDOW,
-            )
+            select(func.count()).select_from(LoginAttempt).where(*window, LoginAttempt.ip == ip)
         )
     ).scalar_one()
-    if failures >= MAX_FAILED_ATTEMPTS:
+    if per_email >= MAX_FAILED_PER_EMAIL or per_email_ip >= MAX_FAILED_PER_EMAIL_IP:
         await db.rollback()
         raise HTTPException(status_code=429, detail="too_many_attempts")
 

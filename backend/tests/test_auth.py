@@ -198,3 +198,45 @@ async def test_concurrent_burst_cannot_exceed_5_guesses(db):
         await db.execute(select(LoginAttempt).where(LoginAttempt.success.is_(False)))
     ).scalars().all()
     assert len(failures) == 5
+
+
+async def test_per_email_cap_across_many_ips(db):
+    await make_user(db, "ali@x.com")
+    db.add_all(
+        LoginAttempt(email="ali@x.com", ip=f"10.0.0.{i % 12}", success=False) for i in range(50)
+    )
+    await db.commit()
+    c = await _client_from("9.9.9.9")
+    async with c:
+        r = await c.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+    assert r.status_code == 429
+    assert r.json() == {"detail": "too_many_attempts"}
+
+
+async def test_under_per_email_cap_other_ip_still_ok(db):
+    await make_user(db, "ali@x.com")
+    db.add_all(
+        LoginAttempt(email="ali@x.com", ip=f"10.0.0.{i % 12}", success=False) for i in range(49)
+    )
+    await db.commit()
+    c = await _client_from("9.9.9.9")
+    async with c:
+        r = await c.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+    assert r.status_code == 200
+
+
+async def test_ipv6_same_64_shares_counter(db):
+    await make_user(db, "ali@x.com")
+    a = await _client_from("2001:db8:1:2::1")
+    b = await _client_from("2001:db8:1:2:aaaa:bbbb:cccc:dddd")
+    other = await _client_from("2001:db8:1:3::1")
+    async with a, b, other:
+        for _ in range(5):
+            r = await a.post("/api/auth/login", json={"email": "ali@x.com", "password": "x"})
+            assert r.status_code == 401
+        r = await b.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+        assert r.status_code == 429
+        r = await other.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+        assert r.status_code == 200
+    ips = {x.ip for x in (await db.execute(select(LoginAttempt))).scalars()}
+    assert ips == {"2001:db8:1:2::/64", "2001:db8:1:3::/64"}
