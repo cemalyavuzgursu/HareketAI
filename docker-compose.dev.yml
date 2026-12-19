@@ -19,7 +19,10 @@ services:
       retries: 20
 
   api:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        INSTALL_DEV: "true"
     command: uvicorn app.main:app --reload --host 0.0.0.0
     depends_on:
       db:
