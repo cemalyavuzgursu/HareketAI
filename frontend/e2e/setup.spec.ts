@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const EMAIL = "admin@hareketai.com";
+const EMAIL = "admin@example.com";
 const PASSWORD = "guclu-parola-1";
 
 test.describe.configure({ mode: "serial" });
