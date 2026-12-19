@@ -80,3 +80,51 @@ async def db():
     async with app_db.SessionLocal() as session:
         assert isinstance(session, AsyncSession)
         yield session
+
+
+async def make_user(
+    db,
+    email,
+    *,
+    password="parola-12345",
+    system_role="user",
+    is_active=True,
+    department=None,
+    role=None,
+):
+    from app.models import User
+    from app.security.passwords import hash_password
+    from app.text import normalize_email
+
+    user = User(
+        email=normalize_email(email),
+        full_name=email.split("@")[0].title(),
+        password_hash=hash_password(password) if password is not None else None,
+        system_role=system_role,
+        is_active=is_active,
+        department_id=department.id if department is not None else None,
+        role_id=role.id if role is not None else None,
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+async def login(client, email, password="parola-12345") -> None:
+    r = await client.post("/api/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 200, r.text
+
+
+@pytest_asyncio.fixture
+async def admin_client(db):
+    """A logged-in admin on its own AsyncClient (cookies not shared with `client`)."""
+    await make_user(db, "admin@x.com", system_role="admin")
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        headers={"X-Requested-With": "hareket-ai"},
+    ) as c:
+        await login(c, "admin@x.com")
+        yield c

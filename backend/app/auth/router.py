@@ -1,0 +1,124 @@
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.db import get_db
+from app.models import Department, LoginAttempt, Role, Session, User
+from app.security.passwords import hash_password, verify_password
+from app.security.sessions import (
+    SESSION_COOKIE,
+    create_session,
+    current_user,
+    hash_token,
+    set_session_cookie,
+)
+from app.text import normalize_email
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+MAX_FAILED_ATTEMPTS = 5
+ATTEMPT_WINDOW = timedelta(minutes=15)
+
+# Verified against for unknown/passwordless accounts so response time doesn't leak existence.
+_DUMMY_HASH = hash_password("dummy-password-for-timing")
+
+
+class IdName(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class MeOut(BaseModel):
+    id: uuid.UUID
+    email: str
+    full_name: str
+    system_role: str
+    auth_provider: str
+    department: IdName | None = None
+    role: IdName | None = None
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
+async def me_out(db: AsyncSession, user: User) -> MeOut:
+    department = await db.get(Department, user.department_id) if user.department_id else None
+    role = await db.get(Role, user.role_id) if user.role_id else None
+    return MeOut(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        system_role=user.system_role,
+        auth_provider=user.auth_provider,
+        department=IdName(id=department.id, name=department.name) if department else None,
+        role=IdName(id=role.id, name=role.name) if role else None,
+    )
+
+
+def _invalid_credentials() -> HTTPException:
+    return HTTPException(status_code=401, detail="invalid_credentials")
+
+
+@router.post("/login", response_model=MeOut)
+async def login(body: LoginIn, response: Response, db: AsyncSession = Depends(get_db)) -> MeOut:
+    email = normalize_email(body.email)
+
+    # Lockout is checked before any password verification.
+    failures = (
+        await db.execute(
+            select(func.count())
+            .select_from(LoginAttempt)
+            .where(
+                LoginAttempt.email == email,
+                LoginAttempt.success.is_(False),
+                LoginAttempt.at > func.now() - ATTEMPT_WINDOW,
+            )
+        )
+    ).scalar_one()
+    if failures >= MAX_FAILED_ATTEMPTS:
+        raise HTTPException(status_code=429, detail="too_many_attempts")
+
+    user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
+    if user is not None and user.password_hash:
+        ok = verify_password(user.password_hash, body.password)
+    else:
+        verify_password(_DUMMY_HASH, body.password)
+        ok = False
+    ok = ok and user is not None and user.is_active
+
+    db.add(LoginAttempt(email=email, success=ok))
+    if not ok:
+        await db.commit()
+        raise _invalid_credentials()
+
+    assert user is not None
+    user.last_login_at = datetime.now(timezone.utc)
+    await db.commit()
+    token = await create_session(db, user)
+    set_session_cookie(response, token, get_settings().cookie_secure)
+    return await me_out(db, user)
+
+
+@router.post("/logout", status_code=204)
+async def logout(request: Request, db: AsyncSession = Depends(get_db)) -> Response:
+    token = request.cookies.get(SESSION_COOKIE)
+    if token:
+        session = await db.get(Session, hash_token(token))
+        if session is not None:
+            await db.delete(session)
+            await db.commit()
+    response = Response(status_code=204)
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return response
+
+
+@router.get("/me", response_model=MeOut)
+async def me(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> MeOut:
+    return await me_out(db, user)

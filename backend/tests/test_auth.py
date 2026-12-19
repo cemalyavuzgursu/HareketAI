@@ -1,0 +1,157 @@
+from datetime import datetime, timedelta, timezone
+
+import httpx
+from sqlalchemy import select, update
+
+from app.main import app
+from app.models import LoginAttempt, Session, User
+from tests.conftest import login, make_user
+
+PW = "parola-12345"
+
+
+async def test_login_success_sets_cookie_and_me_works(client, db):
+    await make_user(db, "ali@x.com")
+    r = await client.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["email"] == "ali@x.com"
+    assert body["system_role"] == "user"
+    assert body["auth_provider"] == "local"
+    assert body["department"] is None and body["role"] is None
+    set_cookie = r.headers["set-cookie"].lower()
+    assert "hai_session=" in set_cookie
+    assert "httponly" in set_cookie
+    assert "samesite=lax" in set_cookie
+    assert "max-age=604800" in set_cookie
+    me = await client.get("/api/auth/me")
+    assert me.status_code == 200
+    assert me.json()["id"] == body["id"]
+    user = (await db.execute(select(User).where(User.email == "ali@x.com"))).scalar_one()
+    await db.refresh(user)
+    assert user.last_login_at is not None
+    # raw token is never stored: only its sha256 hex
+    raw = client.cookies.get("hai_session")
+    stored = (await db.execute(select(Session))).scalars().all()
+    assert len(stored) == 1 and stored[0].token_hash != raw and len(stored[0].token_hash) == 64
+
+
+async def test_me_without_cookie_401(client):
+    r = await client.get("/api/auth/me")
+    assert r.status_code == 401
+    assert r.json() == {"detail": "not_authenticated"}
+
+
+async def test_login_wrong_password_401(client, db):
+    await make_user(db, "ali@x.com")
+    r = await client.post("/api/auth/login", json={"email": "ali@x.com", "password": "yanlis"})
+    assert r.status_code == 401
+    assert r.json() == {"detail": "invalid_credentials"}
+
+
+async def test_login_inactive_user_401_same_message(client, db):
+    await make_user(db, "ali@x.com", is_active=False)
+    bad = await client.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+    unknown = await client.post("/api/auth/login", json={"email": "yok@x.com", "password": PW})
+    assert bad.status_code == unknown.status_code == 401
+    assert bad.json() == unknown.json() == {"detail": "invalid_credentials"}
+
+
+async def test_login_passwordless_user_401_same_message(client, db):
+    await make_user(db, "ms@x.com", password=None)
+    r = await client.post("/api/auth/login", json={"email": "ms@x.com", "password": PW})
+    assert r.status_code == 401
+    assert r.json() == {"detail": "invalid_credentials"}
+
+
+async def test_login_email_case_insensitive(client, db):
+    await make_user(db, "ALI@x.com")
+    r = await client.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+    assert r.status_code == 200
+    r2 = await client.post("/api/auth/login", json={"email": "  Ali@X.com ", "password": PW})
+    assert r2.status_code == 200
+
+
+async def test_rate_limit_after_5_failures(client, db):
+    await make_user(db, "ali@x.com")
+    for _ in range(5):
+        r = await client.post("/api/auth/login", json={"email": "ali@x.com", "password": "yanlis"})
+        assert r.status_code == 401
+    r = await client.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+    assert r.status_code == 429
+    assert r.json() == {"detail": "too_many_attempts"}
+    attempts = (await db.execute(select(LoginAttempt))).scalars().all()
+    assert len(attempts) == 5 and all(a.email == "ali@x.com" and not a.success for a in attempts)
+
+
+async def test_rate_limit_applies_to_unknown_email_and_ignores_old_attempts(client, db):
+    for _ in range(5):
+        await client.post("/api/auth/login", json={"email": "yok@x.com", "password": "x"})
+    r = await client.post("/api/auth/login", json={"email": "YOK@x.com", "password": "x"})
+    assert r.status_code == 429
+    await db.execute(
+        update(LoginAttempt).values(at=datetime.now(timezone.utc) - timedelta(minutes=16))
+    )
+    await db.commit()
+    r = await client.post("/api/auth/login", json={"email": "yok@x.com", "password": "x"})
+    assert r.status_code == 401
+
+
+async def test_successful_login_recorded(client, db):
+    await make_user(db, "ali@x.com")
+    await login(client, "ali@x.com")
+    attempts = (await db.execute(select(LoginAttempt))).scalars().all()
+    assert len(attempts) == 1 and attempts[0].success is True
+
+
+async def test_logout_invalidates_session(client, db):
+    await make_user(db, "ali@x.com")
+    await login(client, "ali@x.com")
+    raw = client.cookies.get("hai_session")
+    r = await client.post("/api/auth/logout")
+    assert r.status_code == 204
+    assert (await db.execute(select(Session))).scalars().all() == []
+    # replaying the old cookie must fail too
+    client.cookies.set("hai_session", raw)
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+
+async def test_deactivated_user_existing_session_401(client, db):
+    user = await make_user(db, "ali@x.com")
+    await login(client, "ali@x.com")
+    await db.execute(update(User).where(User.id == user.id).values(is_active=False))
+    await db.commit()
+    r = await client.get("/api/auth/me")
+    assert r.status_code == 401
+    assert r.json() == {"detail": "not_authenticated"}
+
+
+async def test_expired_session_401(client, db):
+    await make_user(db, "ali@x.com")
+    await login(client, "ali@x.com")
+    await db.execute(update(Session).values(expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+    await db.commit()
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+
+async def test_garbage_cookie_401(client):
+    client.cookies.set("hai_session", "not-a-real-token")
+    assert (await client.get("/api/auth/me")).status_code == 401
+
+
+async def test_mutation_without_csrf_header_403():
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        r = await c.post("/api/auth/logout")
+        assert r.status_code == 403
+        assert r.json() == {"detail": "csrf"}
+        r = await c.post("/api/auth/login", json={"email": "a@x.com", "password": "x"})
+        assert r.status_code == 403
+        # safe methods are never blocked
+        assert (await c.get("/api/health")).status_code == 200
+        assert (await c.options("/api/auth/me")).status_code != 403
+
+
+async def test_admin_client_is_isolated_from_client(client, admin_client):
+    assert (await admin_client.get("/api/auth/me")).json()["system_role"] == "admin"
+    assert (await client.get("/api/auth/me")).status_code == 401
