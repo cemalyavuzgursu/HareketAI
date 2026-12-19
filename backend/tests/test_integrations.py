@@ -210,3 +210,132 @@ async def test_missing_required_field_message(admin_client):
     assert r.json() == {"ok": False, "message": "Eksik alan: API anahtarı"}
     r = await admin_client.post(f"{URL}/microsoft/test", json={"values": {"tenant_id": "t"}})
     assert r.json() == {"ok": False, "message": "Eksik alan: Client ID"}
+
+
+# --- value hygiene (trim, invalid chars, options) ---
+
+
+async def test_values_are_trimmed_on_save(admin_client, db):
+    r = await admin_client.put(
+        f"{URL}/microsoft",
+        json={"values": {"tenant_id": "  tenant-1 ", "client_id": "cid\t", "client_secret": f"{SECRET}  "}},
+    )
+    assert r.status_code == 200
+    assert _field(r.json(), "tenant_id")["value"] == "tenant-1"
+    vals = await get_integration_values(db, "microsoft")
+    assert vals == {"tenant_id": "tenant-1", "client_id": "cid", "client_secret": SECRET}
+
+
+async def test_whitespace_only_secret_keeps_stored(admin_client, db):
+    await admin_client.put(f"{URL}/anthropic", json={"values": {"api_key": SECRET}})
+    r = await admin_client.put(f"{URL}/anthropic", json={"values": {"api_key": "   "}})
+    assert r.status_code == 200
+    assert _field(r.json(), "api_key")["masked"] == "••••a3F9"
+    await db.rollback()
+    assert (await get_integration_values(db, "anthropic"))["api_key"] == SECRET
+
+
+@pytest.mark.parametrize("bad", ["sk-ant\u200bxyz123", "sk-ant-ğüş12345", "sk-ant\x07xyz123"])
+async def test_invalid_secret_chars_422_on_save(admin_client, db, bad):
+    r = await admin_client.put(f"{URL}/anthropic", json={"values": {"api_key": bad}})
+    assert r.status_code == 422
+    assert r.json() == {"detail": "invalid_value"}
+    assert (await db.execute(select(IntegrationSetting))).scalars().all() == []
+
+
+@respx.mock
+async def test_invalid_secret_chars_422_on_test(admin_client):
+    route = respx.get(f"{MODELS}/claude-sonnet-5-5").mock(return_value=httpx.Response(200))
+    r = await admin_client.post(
+        f"{URL}/anthropic/test", json={"values": {"api_key": "sk-ant\u200bxyz123"}}
+    )
+    assert r.status_code == 422
+    assert r.json() == {"detail": "invalid_value"}
+    assert not route.called
+
+
+@respx.mock
+async def test_test_trims_values(admin_client):
+    route = respx.get(f"{MODELS}/claude-haiku-5-5").mock(return_value=httpx.Response(200))
+    r = await admin_client.post(
+        f"{URL}/anthropic/test",
+        json={"values": {"api_key": f"  {SECRET} ", "model": " claude-haiku-5-5 "}},
+    )
+    assert r.json()["ok"] is True
+    assert route.calls.last.request.headers["x-api-key"] == SECRET
+
+
+@respx.mock
+async def test_whitespace_only_secret_on_test_uses_saved(admin_client):
+    await admin_client.put(f"{URL}/anthropic", json={"values": {"api_key": SECRET}})
+    route = respx.get(f"{MODELS}/claude-sonnet-5-5").mock(return_value=httpx.Response(200))
+    r = await admin_client.post(f"{URL}/anthropic/test", json={"values": {"api_key": "   "}})
+    assert r.json()["ok"] is True
+    assert route.calls.last.request.headers["x-api-key"] == SECRET
+
+
+async def test_option_value_must_be_listed(admin_client):
+    r = await admin_client.put(
+        f"{URL}/anthropic", json={"values": {"api_key": SECRET, "model": "gpt-4"}}
+    )
+    assert r.status_code == 422
+    assert r.json() == {"detail": "invalid_value"}
+    r = await admin_client.post(
+        f"{URL}/anthropic/test", json={"values": {"api_key": SECRET, "model": "gpt-4"}}
+    )
+    assert r.status_code == 422
+    assert r.json() == {"detail": "invalid_value"}
+
+
+async def test_value_over_4096_chars_422(admin_client):
+    r = await admin_client.put(f"{URL}/anthropic", json={"values": {"api_key": "a" * 4097}})
+    assert r.status_code == 422
+    assert r.json() == {"detail": "invalid_input"}
+
+
+@respx.mock
+async def test_tester_survives_unencodable_header():
+    from app.integrations.testers import test_anthropic
+
+    respx.get(f"{MODELS}/claude-sonnet-5-5").mock(return_value=httpx.Response(200))
+    result = await test_anthropic({"api_key": "sk-ğ\u200b", "model": "claude-sonnet-5-5"})
+    assert result.ok is False
+
+
+# --- unreadable / broken master key ---
+
+
+async def test_test_with_unreadable_saved_secret_says_reenter(admin_client, tmp_path):
+    await admin_client.put(f"{URL}/anthropic", json={"values": {"api_key": SECRET}})
+    (tmp_path / "master.key").unlink()
+    r = await admin_client.post(f"{URL}/anthropic/test", json={"values": {}})
+    assert r.status_code == 200
+    assert r.json() == {"ok": False, "message": "Kayıtlı anahtar okunamadı, lütfen yeniden girin."}
+
+
+async def test_wrong_size_master_key_on_save(admin_client, tmp_path):
+    (tmp_path / "master.key").write_bytes(b"short")
+    r = await admin_client.put(f"{URL}/anthropic", json={"values": {"api_key": SECRET}})
+    assert r.status_code == 500
+    assert r.json() == {"detail": "master_key_invalid"}
+
+
+async def test_wrong_size_master_key_on_view(admin_client, tmp_path):
+    await admin_client.put(f"{URL}/anthropic", json={"values": {"api_key": SECRET}})
+    (tmp_path / "master.key").write_bytes(b"short")
+    r = await admin_client.get(URL)
+    assert r.status_code == 200
+    assert r.json()[0]["error"] == "secret_unreadable"
+
+
+async def test_unreadable_master_key_file_on_view(admin_client, tmp_path):
+    await admin_client.put(f"{URL}/anthropic", json={"values": {"api_key": SECRET}})
+    key = tmp_path / "master.key"
+    key.unlink()
+    key.mkdir()  # reading it now raises OSError (IsADirectoryError)
+    r = await admin_client.get(URL)
+    assert r.status_code == 200
+    assert r.json()[0]["error"] == "secret_unreadable"
+    r = await admin_client.put(f"{URL}/anthropic", json={"values": {"api_key": SECRET}})
+    assert r.status_code == 500
+    assert r.json() == {"detail": "master_key_invalid"}

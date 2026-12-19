@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,14 +9,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_db
 from app.models import Department, Role, User
 from app.security.sessions import require_admin
-from app.text import name_key
+from app.text import MAX_NAME_LENGTH, name_key
 
 # Which users column points at each named table.
 _USER_FK = {Department: User.department_id, Role: User.role_id}
 
 
 class NameIn(BaseModel):
-    name: str
+    name: str = Field(max_length=MAX_NAME_LENGTH)
 
     @field_validator("name")
     @classmethod

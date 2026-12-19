@@ -1,5 +1,7 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
@@ -17,8 +19,12 @@ from app.security.sessions import require_admin
 router = APIRouter(prefix="/api/admin/integrations", tags=["admin-integrations"])
 
 
+MAX_VALUE_LENGTH = 4096
+SECRET_UNREADABLE_MESSAGE = "Kayıtlı anahtar okunamadı, lütfen yeniden girin."
+
+
 class ValuesIn(BaseModel):
-    values: dict[str, str]
+    values: dict[str, Annotated[str, Field(max_length=MAX_VALUE_LENGTH)]]
 
 
 class TestOut(BaseModel):
@@ -53,9 +59,11 @@ async def test_integration(
     _admin: User = Depends(require_admin),
 ):
     defn = get_definition(key)
-    values = await get_test_values(db, key, body.values)
+    values, unreadable = await get_test_values(db, key, body.values)
     for f in defn.fields:
         if f.required and not values.get(f.name):
+            if f.name in unreadable:
+                return TestOut(ok=False, message=SECRET_UNREADABLE_MESSAGE)
             return TestOut(ok=False, message=f"Eksik alan: {f.label}")
     result = await TESTERS[key](values)
     return TestOut(ok=result.ok, message=result.message)

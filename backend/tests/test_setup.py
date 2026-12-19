@@ -87,10 +87,20 @@ async def test_invalid_email_422(client):
 async def test_setup_done_skips_hashing(client, monkeypatch):
     assert (await client.post("/api/setup/admin", json=BODY)).status_code == 201
 
-    def boom(_):
+    async def boom(_):
         raise AssertionError("hash_password must not be called")
 
-    monkeypatch.setattr("app.setup.router.hash_password", boom)
+    monkeypatch.setattr("app.setup.router.hash_password_async", boom)
     r = await client.post("/api/setup/admin", json={**BODY, "email": "o@example.com"})
     assert r.status_code == 409
     assert r.json() == {"detail": "setup_already_done"}
+
+
+async def test_setup_field_length_limits(client):
+    for body in (
+        {**BODY, "full_name": "x" * 201},
+        {**BODY, "password": "p" * 1025},
+        {**BODY, "email": "a" * 310 + "@example.com"},
+    ):
+        r = await client.post("/api/setup/admin", json=body)
+        assert r.status_code == 422 and r.json() == {"detail": "invalid_input"}

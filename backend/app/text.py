@@ -1,5 +1,9 @@
 import re
 
+# Input length caps (request bodies); over-limit -> 422 invalid_input.
+MAX_EMAIL_LENGTH = 320
+MAX_NAME_LENGTH = 200
+
 
 def normalize_email(s: str) -> str:
     return s.strip().lower()

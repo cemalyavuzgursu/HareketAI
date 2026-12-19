@@ -194,3 +194,23 @@ async def test_non_admin_403_and_anonymous_401(client, db):
     assert (await client.post(URL, json=NEW)).status_code == 403
     r = await client.patch(f"{URL}/{u.id}", json={"system_role": "admin"})
     assert r.status_code == 403 and r.json() == {"detail": "forbidden"}
+
+
+async def test_create_invalid_email_422(admin_client):
+    for email in ["a@b", "not-an-email", "x@@example.com"]:
+        r = await admin_client.post(URL, json={**NEW, "email": email})
+        assert r.status_code == 422 and r.json() == {"detail": "invalid_input"}, email
+
+
+async def test_user_field_length_limits(admin_client, db):
+    for body in (
+        {**NEW, "full_name": "x" * 201},
+        {**NEW, "password": "p" * 1025},
+        {**NEW, "email": "a" * 310 + "@example.com"},
+    ):
+        r = await admin_client.post(URL, json=body)
+        assert r.status_code == 422 and r.json() == {"detail": "invalid_input"}
+    u = await make_user(db, "ali@x.com")
+    for body in ({"full_name": "x" * 201}, {"password": "p" * 1025}):
+        r = await admin_client.patch(f"{URL}/{u.id}", json=body)
+        assert r.status_code == 422 and r.json() == {"detail": "invalid_input"}

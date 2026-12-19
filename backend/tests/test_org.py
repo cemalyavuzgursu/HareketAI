@@ -103,3 +103,9 @@ async def test_non_admin_403(client, db, prefix):
 async def test_anonymous_401(client, prefix):
     r = await client.get(url(prefix))
     assert r.status_code == 401
+
+
+@pytest.mark.parametrize("prefix", PREFIXES)
+async def test_name_over_200_chars_422(admin_client, prefix):
+    r = await admin_client.post(url(prefix), json={"name": "x" * 201})
+    assert r.status_code == 422 and r.json() == {"detail": "invalid_input"}

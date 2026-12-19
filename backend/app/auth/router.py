@@ -3,30 +3,33 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.concurrency import run_in_threadpool
 
 from app.config import get_settings
 from app.db import get_db
 from app.models import Department, LoginAttempt, Role, Session, User
-from app.security.passwords import hash_password, verify_password
+from app.security.passwords import MAX_PASSWORD_LENGTH, hash_password, verify_password_async
 from app.security.sessions import (
     SESSION_COOKIE,
+    clear_session_cookie,
     create_session,
     current_user,
     hash_token,
     set_session_cookie,
 )
-from app.text import normalize_email
+from app.text import MAX_EMAIL_LENGTH, normalize_email
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 MAX_FAILED_PER_EMAIL_IP = 5
 MAX_FAILED_PER_EMAIL = 50
+MAX_FAILED_PER_IP = 30  # across all emails, so one client cannot spray many accounts
 KNOWN_NETWORK_WINDOW = timedelta(days=30)
 ATTEMPT_WINDOW = timedelta(minutes=15)
+LOCK_NS_EMAIL = 1001
+LOCK_NS_IP = 1002
 
 # Verified against for unknown/passwordless accounts so response time doesn't leak existence.
 _DUMMY_HASH = hash_password("dummy-password-for-timing")
@@ -63,8 +66,8 @@ class MeOut(BaseModel):
 
 
 class LoginIn(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=MAX_EMAIL_LENGTH)
+    password: str = Field(max_length=MAX_PASSWORD_LENGTH)
 
 
 async def me_out(db: AsyncSession, user: User) -> MeOut:
@@ -92,11 +95,25 @@ async def login(
     email = normalize_email(body.email)
     ip = client_key(request.client.host if request.client else None)
 
-    # Serialize all attempts for this email: both counts -> verify -> insert run in one
-    # transaction under this lock (released on commit/rollback).
-    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"login:{email}"})
+    # Serialize all attempts for this email, then for this client: counts -> verify ->
+    # insert run in one transaction under these locks (released on commit/rollback).
+    # Separate lock namespaces, always taken email first, so they cannot deadlock.
+    lock = text("SELECT pg_advisory_xact_lock(:ns, hashtext(:key))")
+    await db.execute(lock, {"ns": LOCK_NS_EMAIL, "key": email})
+    await db.execute(lock, {"ns": LOCK_NS_IP, "key": ip})
 
     # Lockouts are checked before any password verification.
+    per_ip = (
+        await db.execute(
+            select(func.count())
+            .select_from(LoginAttempt)
+            .where(
+                LoginAttempt.ip == ip,
+                LoginAttempt.success.is_(False),
+                LoginAttempt.at > func.now() - ATTEMPT_WINDOW,
+            )
+        )
+    ).scalar_one()
     window = (
         LoginAttempt.email == email,
         LoginAttempt.success.is_(False),
@@ -110,7 +127,7 @@ async def login(
             select(func.count()).select_from(LoginAttempt).where(*window, LoginAttempt.ip == ip)
         )
     ).scalar_one()
-    over_ip_cap = per_email_ip >= MAX_FAILED_PER_EMAIL_IP
+    over_ip_cap = per_email_ip >= MAX_FAILED_PER_EMAIL_IP or per_ip >= MAX_FAILED_PER_IP
     over_email_cap = False
     if per_email >= MAX_FAILED_PER_EMAIL:
         # A network that already logged in successfully for this email is exempt from the
@@ -134,9 +151,9 @@ async def login(
 
     user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
     if user is not None and user.password_hash:
-        ok = await run_in_threadpool(verify_password, user.password_hash, body.password)
+        ok = await verify_password_async(user.password_hash, body.password)
     else:
-        await run_in_threadpool(verify_password, _DUMMY_HASH, body.password)
+        await verify_password_async(_DUMMY_HASH, body.password)
         ok = False
     ok = ok and user is not None and user.is_active
 
@@ -162,7 +179,7 @@ async def logout(request: Request, db: AsyncSession = Depends(get_db)) -> Respon
             await db.delete(session)
             await db.commit()
     response = Response(status_code=204)
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    clear_session_cookie(response, get_settings().cookie_secure)
     return response
 
 

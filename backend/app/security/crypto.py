@@ -14,10 +14,14 @@ class DecryptionError(Exception):
     pass
 
 
+class MasterKeyError(RuntimeError):
+    """master.key has the wrong size."""
+
+
 def _read_key(path: Path) -> bytes:
     key = path.read_bytes()
     if len(key) != KEY_SIZE:
-        raise RuntimeError("master.key geçersiz boyutta")
+        raise MasterKeyError("master.key geçersiz boyutta")
     return key
 
 

@@ -36,16 +36,22 @@ async def delete_user_sessions(db: AsyncSession, user_id: uuid.UUID) -> None:
     await db.commit()
 
 
+_COOKIE_ATTRS = {"path": "/", "httponly": True, "samesite": "lax"}
+
+
 def set_session_cookie(response: Response, token: str, secure: bool) -> None:
     response.set_cookie(
         SESSION_COOKIE,
         token,
         max_age=int(SESSION_TTL.total_seconds()),
-        path="/",
-        httponly=True,
-        samesite="lax",
         secure=secure,
+        **_COOKIE_ATTRS,
     )
+
+
+def clear_session_cookie(response: Response, secure: bool) -> None:
+    """Delete with the same attributes it was set with, so every browser drops it."""
+    response.delete_cookie(SESSION_COOKIE, secure=secure, **_COOKIE_ATTRS)
 
 
 def _not_authenticated() -> HTTPException:

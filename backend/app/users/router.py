@@ -3,18 +3,21 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.concurrency import run_in_threadpool
 
 from app.auth.router import MeOut, me_out
 from app.db import get_db
 from app.models import Department, Role, User
-from app.security.passwords import hash_password, validate_password_strength
+from app.security.passwords import (
+    MAX_PASSWORD_LENGTH,
+    hash_password_async,
+    validate_password_strength,
+)
 from app.security.sessions import delete_user_sessions, require_admin
-from app.text import normalize_email
+from app.text import MAX_EMAIL_LENGTH, MAX_NAME_LENGTH, normalize_email
 
 router = APIRouter(prefix="/api/admin/users", tags=["admin-users"])
 
@@ -36,9 +39,9 @@ def _clean_name(v: str) -> str:
 
 
 class UserCreate(BaseModel):
-    email: str
-    full_name: str
-    password: str
+    email: EmailStr = Field(max_length=MAX_EMAIL_LENGTH)
+    full_name: str = Field(max_length=MAX_NAME_LENGTH)
+    password: str = Field(max_length=MAX_PASSWORD_LENGTH)
     system_role: SystemRole = "user"
     department_id: uuid.UUID | None = None
     role_id: uuid.UUID | None = None
@@ -51,19 +54,16 @@ class UserCreate(BaseModel):
     @field_validator("email")
     @classmethod
     def _email(cls, v: str) -> str:
-        v = normalize_email(v)
-        if "@" not in v or v.startswith("@") or v.endswith("@"):
-            raise ValueError("invalid email")
-        return v
+        return normalize_email(v)
 
 
 class UserPatch(BaseModel):
-    full_name: str | None = None
+    full_name: str | None = Field(default=None, max_length=MAX_NAME_LENGTH)
     department_id: uuid.UUID | None = None
     role_id: uuid.UUID | None = None
     system_role: SystemRole | None = None
     is_active: bool | None = None
-    password: str | None = None
+    password: str | None = Field(default=None, max_length=MAX_PASSWORD_LENGTH)
 
     @field_validator("full_name")
     @classmethod
@@ -114,7 +114,7 @@ async def create_user(
 ):
     validate_password_strength(body.password)
     await _check_assignments(db, body.department_id, body.role_id)
-    password_hash = await run_in_threadpool(hash_password, body.password)
+    password_hash = await hash_password_async(body.password)
     user = User(
         email=body.email,
         full_name=body.full_name,
@@ -149,7 +149,7 @@ async def update_user(
     new_hash = None
     if "password" in changes:
         validate_password_strength(changes["password"])
-        new_hash = await run_in_threadpool(hash_password, changes["password"])
+        new_hash = await hash_password_async(changes["password"])
 
     # Admin-set changes are serialized; the target is re-read under the lock so the
     # last-admin count and the update see the same state, in this one transaction.

@@ -8,6 +8,7 @@ from app.integrations.registry import INTEGRATIONS, FieldDef, IntegrationDef
 from app.models import IntegrationSetting, User
 from app.security.crypto import (
     DecryptionError,
+    MasterKeyError,
     decrypt,
     encrypt,
     load_or_create_master_key,
@@ -15,6 +16,8 @@ from app.security.crypto import (
 )
 
 SECRET_UNREADABLE = "secret_unreadable"
+INVALID_VALUE = "invalid_value"
+MASTER_KEY_INVALID = "master_key_invalid"
 
 
 class IntegrationUnavailable(Exception):
@@ -36,13 +39,44 @@ async def _row(db: AsyncSession, key: str) -> IntegrationSetting | None:
     ).scalar_one_or_none()
 
 
+def _master_key() -> bytes:
+    """Raises MasterKeyError (wrong size) or OSError (/data unreadable/unwritable)."""
+    return load_or_create_master_key(get_settings().data_dir)
+
+
 def _decrypt_secret(token: str) -> str | None:
-    """Plaintext, or None when it cannot be read (lost/changed key, corrupt data)."""
+    """Plaintext, or None when it cannot be read (lost/changed/broken key, corrupt data)."""
     try:
-        key = load_or_create_master_key(get_settings().data_dir)
-        return decrypt(key, token)
-    except (DecryptionError, RuntimeError, ValueError):
+        return decrypt(_master_key(), token)
+    except (DecryptionError, MasterKeyError, OSError, ValueError):
         return None
+
+
+def _invalid_value() -> HTTPException:
+    return HTTPException(status_code=422, detail=INVALID_VALUE)
+
+
+def _is_visible_ascii(v: str) -> bool:
+    # Secrets travel in HTTP headers/forms; spaces, control and non-ASCII characters
+    # (e.g. a zero-width space pasted along with the key) can only be copy mistakes.
+    return all(0x20 < ord(c) < 0x7F for c in v)
+
+
+def clean_values(defn: IntegrationDef, values: dict[str, str]) -> dict[str, str]:
+    """Trim and validate submitted values. An empty result means "not given"."""
+    by_name = {f.name: f for f in defn.fields}
+    if any(name not in by_name for name in values):
+        raise HTTPException(status_code=422, detail="unknown_field")
+    cleaned: dict[str, str] = {}
+    for name, raw in values.items():
+        f = by_name[name]
+        v = raw.strip()
+        if v and f.secret and not _is_visible_ascii(v):
+            raise _invalid_value()
+        if v and f.options is not None and v not in f.options:
+            raise _invalid_value()
+        cleaned[name] = v
+    return cleaned
 
 
 def _plain_value(f: FieldDef, stored: dict) -> str | None:
@@ -101,8 +135,7 @@ async def save_integration(
 ) -> None:
     defn = get_definition(key)
     by_name = {f.name: f for f in defn.fields}
-    if any(name not in by_name for name in values):
-        raise HTTPException(status_code=422, detail="unknown_field")
+    values = clean_values(defn, values)
 
     # Create-if-missing then lock, so concurrent first saves don't collide.
     await db.execute(pg_insert(IntegrationSetting).values(key=key).on_conflict_do_nothing())
@@ -124,7 +157,11 @@ async def save_integration(
             if not value:
                 continue  # keep stored ciphertext
             if master is None:
-                master = load_or_create_master_key(get_settings().data_dir)
+                try:
+                    master = _master_key()
+                except (MasterKeyError, OSError):
+                    await db.rollback()
+                    raise HTTPException(status_code=500, detail=MASTER_KEY_INVALID) from None
             new_secrets[name] = encrypt(master, value)
         elif value:
             new_values[name] = value
@@ -136,12 +173,14 @@ async def save_integration(
     await db.commit()
 
 
-async def _load_values(db: AsyncSession, key: str, *, strict: bool) -> dict[str, str]:
+async def _load_values(db: AsyncSession, key: str) -> tuple[dict[str, str], set[str]]:
+    """Saved values, plus the names of saved secrets that could not be decrypted."""
     defn = get_definition(key)
     row = await _row(db, key)
     values = (row.values if row else None) or {}
     secrets = (row.secrets if row else None) or {}
     out: dict[str, str] = {}
+    unreadable: set[str] = set()
     for f in defn.fields:
         if f.secret:
             token = secrets.get(f.name)
@@ -149,28 +188,31 @@ async def _load_values(db: AsyncSession, key: str, *, strict: bool) -> dict[str,
                 continue
             plain = _decrypt_secret(token)
             if plain is None:
-                if strict:
-                    raise IntegrationUnavailable(key)
+                unreadable.add(f.name)
                 continue
             out[f.name] = plain
         else:
             v = _plain_value(f, values)
             if v:
                 out[f.name] = v
-    return out
+    return out, unreadable
 
 
 async def get_integration_values(db: AsyncSession, key: str) -> dict[str, str]:
     """Decrypted values for server-side use only. Never return these from the API."""
-    return await _load_values(db, key, strict=True)
+    out, unreadable = await _load_values(db, key)
+    if unreadable:
+        raise IntegrationUnavailable(key)
+    return out
 
 
-async def get_test_values(db: AsyncSession, key: str, overrides: dict[str, str]) -> dict[str, str]:
-    """Saved values overlaid with unsaved non-empty ones (test before saving)."""
+async def get_test_values(
+    db: AsyncSession, key: str, overrides: dict[str, str]
+) -> tuple[dict[str, str], set[str]]:
+    """Saved values overlaid with unsaved non-empty ones (test before saving), plus the
+    names of saved secrets that could not be read and were not supplied."""
     defn = get_definition(key)
-    names = {f.name for f in defn.fields}
-    if any(n not in names for n in overrides):
-        raise HTTPException(status_code=422, detail="unknown_field")
-    merged = await _load_values(db, key, strict=False)
-    merged.update({k: v for k, v in overrides.items() if v})
-    return merged
+    overrides = {k: v for k, v in clean_values(defn, overrides).items() if v}
+    merged, unreadable = await _load_values(db, key)
+    merged.update(overrides)
+    return merged, unreadable - overrides.keys()

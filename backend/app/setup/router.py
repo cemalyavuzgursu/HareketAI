@@ -1,16 +1,19 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.concurrency import run_in_threadpool
 
 from app.auth.router import MeOut, me_out
 from app.config import get_settings
 from app.db import get_db
 from app.models import User
-from app.security.passwords import hash_password, validate_password_strength
+from app.security.passwords import (
+    MAX_PASSWORD_LENGTH,
+    hash_password_async,
+    validate_password_strength,
+)
 from app.security.sessions import create_session, set_session_cookie
-from app.text import normalize_email
+from app.text import MAX_EMAIL_LENGTH, MAX_NAME_LENGTH, normalize_email
 
 router = APIRouter(prefix="/api/setup", tags=["setup"])
 
@@ -18,9 +21,9 @@ SETUP_LOCK_KEY = 424242
 
 
 class SetupAdminIn(BaseModel):
-    email: EmailStr
-    full_name: str
-    password: str
+    email: EmailStr = Field(max_length=MAX_EMAIL_LENGTH)
+    full_name: str = Field(max_length=MAX_NAME_LENGTH)
+    password: str = Field(max_length=MAX_PASSWORD_LENGTH)
 
     @field_validator("full_name")
     @classmethod
@@ -51,7 +54,7 @@ async def create_first_admin(
         raise HTTPException(status_code=409, detail="setup_already_done")
     validate_password_strength(body.password)
     # Hash before taking the lock so the critical section stays short.
-    password_hash = await run_in_threadpool(hash_password, body.password)
+    password_hash = await hash_password_async(body.password)
 
     # Lock, count and insert share one transaction: a concurrent call blocks here
     # until we commit, then sees the new user and gets 409.

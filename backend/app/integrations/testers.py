@@ -5,6 +5,7 @@ import httpx
 
 TIMEOUT = 10
 NO_CONNECTION = "Bağlantı kurulamadı"
+INVALID_CHARS = "Değerlerde geçersiz karakter var"
 
 
 @dataclass
@@ -27,6 +28,8 @@ async def test_anthropic(values: dict[str, str]) -> TestResult:
             r = await client.get(url, headers=headers)
     except httpx.HTTPError:
         return TestResult(False, NO_CONNECTION)
+    except UnicodeError:  # value not encodable into a header/URL
+        return TestResult(False, INVALID_CHARS)
     if r.status_code == 200:
         return TestResult(True, "Bağlantı başarılı")
     if r.status_code == 401:
@@ -61,6 +64,8 @@ async def test_microsoft(values: dict[str, str]) -> TestResult:
             )
     except httpx.HTTPError:
         return TestResult(False, NO_CONNECTION)
+    except UnicodeError:  # value not encodable into a header/URL
+        return TestResult(False, INVALID_CHARS)
     if r.status_code == 200:
         return TestResult(True, "Bağlantı başarılı")
     if r.status_code == 403:

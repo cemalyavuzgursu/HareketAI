@@ -295,3 +295,38 @@ def test_client_key_normalization():
     assert client_key("1.2.3.4") == "1.2.3.4"
     assert client_key("2001:db8:1:2::1") == "2001:db8:1:2::/64"
     assert client_key("garbage") == "" and client_key(None) == ""
+
+
+async def test_per_ip_cap_across_many_emails(db):
+    await make_user(db, "ali@x.com")
+    attacker = await _client_from("1.2.3.4")
+    other = await _client_from("5.6.7.8")
+    async with attacker, other:
+        for i in range(30):
+            r = await attacker.post(
+                "/api/auth/login", json={"email": f"kisi{i}@x.com", "password": "x"}
+            )
+            assert r.status_code == 401, i
+        r = await attacker.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+        assert r.status_code == 429
+        assert r.json() == {"detail": "too_many_attempts"}
+        r = await other.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+        assert r.status_code == 200
+
+
+async def test_logout_clears_cookie_with_same_attributes(client, db):
+    await make_user(db, "ali@x.com")
+    await login(client, "ali@x.com")
+    r = await client.post("/api/auth/logout")
+    cookie = r.headers["set-cookie"].lower()
+    assert "hai_session=" in cookie and "max-age=0" in cookie
+    assert "path=/" in cookie and "httponly" in cookie and "samesite=lax" in cookie
+
+
+async def test_login_field_length_limits(client):
+    r = await client.post(
+        "/api/auth/login", json={"email": "a" * 310 + "@example.com", "password": PW}
+    )
+    assert r.status_code == 422 and r.json() == {"detail": "invalid_input"}
+    r = await client.post("/api/auth/login", json={"email": "a@example.com", "password": "p" * 1025})
+    assert r.status_code == 422 and r.json() == {"detail": "invalid_input"}
