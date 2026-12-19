@@ -25,6 +25,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 MAX_FAILED_PER_EMAIL_IP = 5
 MAX_FAILED_PER_EMAIL = 50
+KNOWN_NETWORK_WINDOW = timedelta(days=30)
 ATTEMPT_WINDOW = timedelta(minutes=15)
 
 # Verified against for unknown/passwordless accounts so response time doesn't leak existence.
@@ -39,6 +40,8 @@ def client_key(host: str | None) -> str:
         addr = ipaddress.ip_address(host)
     except ValueError:
         return ""
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        return str(addr.ipv4_mapped)
     if addr.version == 6:
         return str(ipaddress.ip_network(f"{addr}/64", strict=False))
     return str(addr)
@@ -107,7 +110,25 @@ async def login(
             select(func.count()).select_from(LoginAttempt).where(*window, LoginAttempt.ip == ip)
         )
     ).scalar_one()
-    if per_email >= MAX_FAILED_PER_EMAIL or per_email_ip >= MAX_FAILED_PER_EMAIL_IP:
+    over_ip_cap = per_email_ip >= MAX_FAILED_PER_EMAIL_IP
+    over_email_cap = False
+    if per_email >= MAX_FAILED_PER_EMAIL:
+        # A network that already logged in successfully for this email is exempt from the
+        # global cap, so spraying from elsewhere cannot lock the real user out.
+        known = (
+            await db.execute(
+                select(func.count())
+                .select_from(LoginAttempt)
+                .where(
+                    LoginAttempt.email == email,
+                    LoginAttempt.ip == ip,
+                    LoginAttempt.success.is_(True),
+                    LoginAttempt.at > func.now() - KNOWN_NETWORK_WINDOW,
+                )
+            )
+        ).scalar_one()
+        over_email_cap = known == 0
+    if over_ip_cap or over_email_cap:
         await db.rollback()
         raise HTTPException(status_code=429, detail="too_many_attempts")
 

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from sqlalchemy import select, update
 
+from app.auth.router import client_key
 from app.main import app
 from app.models import LoginAttempt, Session, User
 from tests.conftest import login, make_user
@@ -240,3 +241,57 @@ async def test_ipv6_same_64_shares_counter(db):
         assert r.status_code == 200
     ips = {x.ip for x in (await db.execute(select(LoginAttempt))).scalars()}
     assert ips == {"2001:db8:1:2::/64", "2001:db8:1:3::/64"}
+
+
+async def _spray(db, email, n=50):
+    db.add_all(LoginAttempt(email=email, ip=f"10.0.0.{i % 12}", success=False) for i in range(n))
+    await db.commit()
+
+
+async def test_known_network_exempt_from_per_email_cap(db):
+    await make_user(db, "ali@x.com")
+    db.add(LoginAttempt(email="ali@x.com", ip="1.1.1.1", success=True))
+    await _spray(db, "ali@x.com")
+    known = await _client_from("1.1.1.1")
+    fresh = await _client_from("9.9.9.9")
+    async with known, fresh:
+        r = await fresh.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+        assert r.status_code == 429
+        r = await known.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+        assert r.status_code == 200
+
+
+async def test_known_network_older_than_30_days_not_exempt(db):
+    await make_user(db, "ali@x.com")
+    db.add(
+        LoginAttempt(
+            email="ali@x.com",
+            ip="1.1.1.1",
+            success=True,
+            at=datetime.now(timezone.utc) - timedelta(days=31),
+        )
+    )
+    await _spray(db, "ali@x.com")
+    known = await _client_from("1.1.1.1")
+    async with known:
+        r = await known.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+    assert r.status_code == 429
+
+
+async def test_known_network_still_subject_to_per_ip_cap(db):
+    await make_user(db, "ali@x.com")
+    db.add(LoginAttempt(email="ali@x.com", ip="1.1.1.1", success=True))
+    await db.commit()
+    known = await _client_from("1.1.1.1")
+    async with known:
+        for _ in range(5):
+            await known.post("/api/auth/login", json={"email": "ali@x.com", "password": "x"})
+        r = await known.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+    assert r.status_code == 429
+
+
+def test_client_key_normalization():
+    assert client_key("::ffff:1.2.3.4") == "1.2.3.4"
+    assert client_key("1.2.3.4") == "1.2.3.4"
+    assert client_key("2001:db8:1:2::1") == "2001:db8:1:2::/64"
+    assert client_key("garbage") == "" and client_key(None) == ""
