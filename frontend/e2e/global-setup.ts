@@ -1,9 +1,6 @@
-import { execSync } from "node:child_process";
+import { resetDb } from "./db";
 
 export default function globalSetup() {
   if (process.env.SKIP_RESET === "1") return;
-  execSync(
-    "docker compose -f ../docker-compose.dev.yml run --rm api python -m app.cli reset-db --yes",
-    { stdio: "inherit" },
-  );
+  resetDb("inherit");
 }

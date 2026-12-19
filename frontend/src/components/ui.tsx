@@ -33,3 +33,12 @@ export function Card({ title, children }: { title: string; children: ReactNode }
     </main>
   );
 }
+
+export function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="space-y-3 rounded border border-gray-200 p-4">
+      <h2 className="text-lg font-semibold">{title}</h2>
+      {children}
+    </section>
+  );
+}

@@ -37,11 +37,11 @@ export async function api<T>(
 }
 
 export type Me = {
-  id: number;
+  id: string;
   email: string;
   full_name: string;
   system_role: "admin" | "user";
   auth_provider: string;
-  department: { id: number; name: string } | null;
-  role: { id: number; name: string } | null;
+  department: { id: string; name: string } | null;
+  role: { id: string; name: string } | null;
 };

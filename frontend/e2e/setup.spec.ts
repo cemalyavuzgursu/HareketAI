@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
+import { resetDb } from "./db";
 
 const EMAIL = "admin@example.com";
 const PASSWORD = "guclu-parola-1";
 
 test.describe.configure({ mode: "serial" });
+test.beforeAll(() => resetDb());
 
 test("ilk açılışta sihirbaz, admin zorunlu, diğer adımlar atlanabilir", async ({ page }) => {
   await page.goto("/");
