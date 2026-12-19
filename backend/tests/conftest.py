@@ -2,11 +2,20 @@ import os
 
 # Tests must run against the test database; set before the app imports settings.
 os.environ["APP_ENV"] = "test"
-os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or os.environ["DATABASE_URL"]
+_test_url = os.environ.get("TEST_DATABASE_URL")
+if not _test_url:
+    raise RuntimeError("TEST_DATABASE_URL must be set; tests never fall back to DATABASE_URL")
+if not _test_url.rsplit("/", 1)[-1].split("?")[0].endswith("_test"):
+    raise RuntimeError("TEST_DATABASE_URL must point to a database whose name ends with _test")
+os.environ["DATABASE_URL"] = _test_url
+
+import asyncio
 
 import httpx
 import pytest
 import pytest_asyncio
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,11 +24,25 @@ from app.config import get_settings
 from app.main import app
 
 
+def _assert_test_db() -> None:
+    name = app_db.engine.url.database or ""
+    assert name.endswith("_test"), f"refusing to touch non-test database {name!r}"
+
+
+def _alembic_upgrade() -> None:
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", app_db.engine.url.render_as_string(hide_password=False))
+    command.upgrade(cfg, "head")
+
+
 @pytest_asyncio.fixture(scope="session", autouse=True)
 async def _schema():
-    # Until Task 3 the schema comes from metadata; afterwards Alembic `upgrade head`.
+    _assert_test_db()
+    # Start from an empty schema, then migrate to head (same path as production).
     async with app_db.engine.begin() as conn:
-        await conn.run_sync(app_db.Base.metadata.create_all)
+        await conn.execute(text("DROP SCHEMA public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
+    await asyncio.to_thread(_alembic_upgrade)
     yield
     await app_db.engine.dispose()
 
@@ -27,6 +50,7 @@ async def _schema():
 @pytest_asyncio.fixture(autouse=True)
 async def _clean_db():
     yield
+    _assert_test_db()
     tables = [t.name for t in app_db.Base.metadata.sorted_tables]
     if tables:
         async with app_db.engine.begin() as conn:
@@ -35,8 +59,8 @@ async def _clean_db():
 
 
 @pytest.fixture(autouse=True)
-def _data_dir(tmp_path):
-    get_settings().data_dir = tmp_path
+def _data_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(get_settings(), "data_dir", tmp_path)
     yield
 
 
