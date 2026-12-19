@@ -127,11 +127,13 @@ async def login(
             select(func.count()).select_from(LoginAttempt).where(*window, LoginAttempt.ip == ip)
         )
     ).scalar_one()
-    over_ip_cap = per_email_ip >= MAX_FAILED_PER_EMAIL_IP or per_ip >= MAX_FAILED_PER_IP
-    over_email_cap = False
-    if per_email >= MAX_FAILED_PER_EMAIL:
+    over_pair_cap = per_email_ip >= MAX_FAILED_PER_EMAIL_IP  # applies to everyone
+    over_ip_cap = per_ip >= MAX_FAILED_PER_IP
+    over_email_cap = per_email >= MAX_FAILED_PER_EMAIL
+    if over_ip_cap or over_email_cap:
         # A network that already logged in successfully for this email is exempt from the
-        # global cap, so spraying from elsewhere cannot lock the real user out.
+        # per-email and per-IP caps, so spraying from elsewhere (or from a shared office
+        # NAT) cannot lock the real user out.
         known = (
             await db.execute(
                 select(func.count())
@@ -144,8 +146,9 @@ async def login(
                 )
             )
         ).scalar_one()
-        over_email_cap = known == 0
-    if over_ip_cap or over_email_cap:
+        if known:
+            over_ip_cap = over_email_cap = False
+    if over_pair_cap or over_ip_cap or over_email_cap:
         await db.rollback()
         raise HTTPException(status_code=429, detail="too_many_attempts")
 

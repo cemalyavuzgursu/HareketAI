@@ -314,6 +314,34 @@ async def test_per_ip_cap_across_many_emails(db):
         assert r.status_code == 200
 
 
+async def test_per_ip_cap_exempts_known_network(db):
+    await make_user(db, "ali@x.com")
+    await make_user(db, "veli@x.com")
+    db.add(LoginAttempt(email="ali@x.com", ip="1.2.3.4", success=True))
+    db.add_all(
+        LoginAttempt(email=f"kisi{i}@x.com", ip="1.2.3.4", success=False) for i in range(30)
+    )
+    await db.commit()
+    c = await _client_from("1.2.3.4")
+    async with c:
+        r = await c.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+        assert r.status_code == 200
+        r = await c.post("/api/auth/login", json={"email": "veli@x.com", "password": PW})
+        assert r.status_code == 429
+        assert r.json() == {"detail": "too_many_attempts"}
+
+
+async def test_known_network_still_limited_per_email_ip(db):
+    await make_user(db, "ali@x.com")
+    db.add(LoginAttempt(email="ali@x.com", ip="1.2.3.4", success=True))
+    db.add_all(LoginAttempt(email="ali@x.com", ip="1.2.3.4", success=False) for _ in range(5))
+    await db.commit()
+    c = await _client_from("1.2.3.4")
+    async with c:
+        r = await c.post("/api/auth/login", json={"email": "ali@x.com", "password": PW})
+    assert r.status_code == 429
+
+
 async def test_logout_clears_cookie_with_same_attributes(client, db):
     await make_user(db, "ali@x.com")
     await login(client, "ali@x.com")
