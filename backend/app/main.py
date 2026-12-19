@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import router as auth_router
 from app.db import get_db
+from app.org.router import departments_router, roles_router
 from app.setup.router import router as setup_router
 
 CSRF_HEADER = "x-requested-with"
@@ -32,6 +33,8 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_router)
     app.include_router(setup_router)
+    app.include_router(departments_router)
+    app.include_router(roles_router)
 
     @app.get("/api/health")
     async def health(db: AsyncSession = Depends(get_db)) -> dict[str, str]:
