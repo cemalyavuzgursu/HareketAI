@@ -39,6 +39,43 @@ async def test_anthropic(values: dict[str, str]) -> TestResult:
     return _unexpected(r.status_code)
 
 
+GEMINI_MODELS = "https://generativelanguage.googleapis.com/v1beta/models"
+
+
+def _gemini_key_rejected(r: httpx.Response) -> bool:
+    """Gemini answers a bad key with 401, or with 400 + reason API_KEY_INVALID."""
+    if r.status_code == 401:
+        return True
+    if r.status_code != 400:
+        return False
+    try:
+        details = r.json()["error"].get("details") or []
+        return any(d.get("reason") == "API_KEY_INVALID" for d in details)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+async def test_gemini(values: dict[str, str]) -> TestResult:
+    url = f"{GEMINI_MODELS}/{quote(values['model'], safe='')}"
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+            # Key in a header, never in the URL (URLs end up in proxy/server logs).
+            r = await client.get(url, headers={"x-goog-api-key": values["api_key"]})
+    except httpx.HTTPError:
+        return TestResult(False, NO_CONNECTION)
+    except UnicodeError:  # value not encodable into a header/URL
+        return TestResult(False, INVALID_CHARS)
+    if r.status_code == 200:
+        return TestResult(True, "Bağlantı başarılı")
+    if _gemini_key_rejected(r):
+        return TestResult(False, "API anahtarı geçersiz")
+    if r.status_code == 403:
+        return TestResult(False, "Bu anahtarın Gemini API erişim izni yok")
+    if r.status_code == 404:
+        return TestResult(False, "Model bulunamadı")
+    return _unexpected(r.status_code)
+
+
 async def test_microsoft(values: dict[str, str]) -> TestResult:
     token_url = (
         f"https://login.microsoftonline.com/{quote(values['tenant_id'], safe='')}/oauth2/v2.0/token"
@@ -73,4 +110,4 @@ async def test_microsoft(values: dict[str, str]) -> TestResult:
     return _unexpected(r.status_code)
 
 
-TESTERS = {"anthropic": test_anthropic, "microsoft": test_microsoft}
+TESTERS = {"anthropic": test_anthropic, "gemini": test_gemini, "microsoft": test_microsoft}

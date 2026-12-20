@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,11 +59,14 @@ async def test_integration(
     _admin: User = Depends(require_admin),
 ):
     defn = get_definition(key)
+    tester = TESTERS.get(key)
+    if not defn.testable or tester is None:
+        raise HTTPException(status_code=404, detail="not_found")
     values, unreadable = await get_test_values(db, key, body.values)
     for f in defn.fields:
         if f.required and not values.get(f.name):
             if f.name in unreadable:
                 return TestOut(ok=False, message=SECRET_UNREADABLE_MESSAGE)
             return TestOut(ok=False, message=f"Eksik alan: {f.label}")
-    result = await TESTERS[key](values)
+    result = await tester(values)
     return TestOut(ok=result.ok, message=result.message)

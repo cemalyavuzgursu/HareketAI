@@ -117,6 +117,7 @@ async def get_integration_view(db: AsyncSession, key: str) -> dict:
                 "secret": f.secret,
                 "required": f.required,
                 "options": f.options,
+                "option_labels": f.option_labels,
                 "value": value,
                 "masked": masked,
             }
@@ -124,6 +125,7 @@ async def get_integration_view(db: AsyncSession, key: str) -> dict:
     return {
         "key": key,
         "title": defn.title,
+        "testable": defn.testable,
         "configured": configured and error is None,
         "error": error,
         "fields": fields,
@@ -196,6 +198,12 @@ async def _load_values(db: AsyncSession, key: str) -> tuple[dict[str, str], set[
             if v:
                 out[f.name] = v
     return out, unreadable
+
+
+async def get_ai_provider(db: AsyncSession) -> str:
+    """Key of the AI provider the chat should use ("anthropic" or "gemini")."""
+    values, _ = await _load_values(db, "ai")
+    return values["provider"]
 
 
 async def get_integration_values(db: AsyncSession, key: str) -> dict[str, str]:

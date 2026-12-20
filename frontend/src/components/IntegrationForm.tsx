@@ -11,13 +11,17 @@ type FieldView = {
   secret: boolean;
   required: boolean;
   options: string[] | null;
+  option_labels: Record<string, string> | null;
   value: string | null;
   masked: string | null;
 };
 
+export type IntegrationKey = "ai" | "anthropic" | "gemini" | "microsoft";
+
 type IntegrationView = {
   key: string;
   title: string;
+  testable: boolean;
   configured: boolean;
   error: string | null;
   fields: FieldView[];
@@ -28,7 +32,7 @@ export default function IntegrationForm({
   onSaved,
   extraActions,
 }: {
-  integrationKey: "anthropic" | "microsoft";
+  integrationKey: IntegrationKey;
   onSaved?: () => void;
   extraActions?: ReactNode;
 }) {
@@ -46,13 +50,21 @@ export default function IntegrationForm({
   }
 
   useEffect(() => {
+    // Geç gelen eski bir yanıt, kullanıcının bu arada yazdıklarını silmesin.
+    let stale = false;
     api<IntegrationView[]>("/admin/integrations")
       .then((all) => {
+        if (stale) return;
         const v = all.find((i) => i.key === integrationKey);
         if (v) load(v);
         else setError(errorMessage("not_found"));
       })
-      .catch((e) => setError(errorMessage(e instanceof ApiError ? e.code : "unknown")));
+      .catch((e) => {
+        if (!stale) setError(errorMessage(e instanceof ApiError ? e.code : "unknown"));
+      });
+    return () => {
+      stale = true;
+    };
   }, [integrationKey]);
 
   async function run(action: "save" | "test") {
@@ -108,7 +120,7 @@ export default function IntegrationForm({
             >
               {f.options.map((o) => (
                 <option key={o} value={o}>
-                  {o}
+                  {f.option_labels?.[o] ?? o}
                 </option>
               ))}
             </select>
@@ -146,9 +158,11 @@ export default function IntegrationForm({
         </p>
       )}
       <div className="flex gap-2">
-        <button type="button" className={secondaryButton} disabled={busy} onClick={() => run("test")}>
-          Bağlantıyı test et
-        </button>
+        {view.testable && (
+          <button type="button" className={secondaryButton} disabled={busy} onClick={() => run("test")}>
+            Bağlantıyı test et
+          </button>
+        )}
         <button type="submit" className={primaryButton} disabled={busy}>
           Kaydet
         </button>

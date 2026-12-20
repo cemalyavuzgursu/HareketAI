@@ -6,7 +6,22 @@ import { ErrorBox, Section } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 
-type IntegrationSummary = { key: string; title: string; configured: boolean; error: string | null };
+type IntegrationSummary = {
+  key: string;
+  title: string;
+  configured: boolean;
+  error: string | null;
+  fields: { name: string; value: string | null; option_labels: Record<string, string> | null }[];
+};
+
+// The "ai" entry only says which provider is active; show that provider's status under one card.
+function aiCard(all: IntegrationSummary[]): IntegrationSummary | null {
+  const field = all.find((i) => i.key === "ai")?.fields.find((f) => f.name === "provider");
+  const active = all.find((i) => i.key === field?.value);
+  if (!field?.value || !active) return null;
+  const label = field.option_labels?.[field.value] ?? active.title;
+  return { ...active, key: "ai", title: `Yapay zekâ: ${label}` };
+}
 
 function badge(i: IntegrationSummary) {
   if (i.error) return { text: "Anahtar okunamadı", cls: "bg-amber-100 text-amber-900" };
@@ -25,7 +40,9 @@ export default function AdminDashboardPage() {
       api<{ is_active: boolean }[]>("/admin/users"),
     ])
       .then(([ints, users]) => {
-        setIntegrations(ints);
+        const ai = aiCard(ints);
+        const rest = ints.filter((i) => !["ai", "anthropic", "gemini"].includes(i.key));
+        setIntegrations(ai ? [ai, ...rest] : rest);
         setActiveUsers(users.filter((u) => u.is_active).length);
       })
       .catch((e) => setError(errorMessage(e instanceof ApiError ? e.code : "unknown")));

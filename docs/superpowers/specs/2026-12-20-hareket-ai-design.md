@@ -9,7 +9,7 @@ Durum: Taslak (onay bekliyor)
 
 ## 1. Amaç ve neden
 
-Hareket şirketi için, çalışanların şirket bilgilerine (SharePoint, şirket dosya sunucusu), kendi maillerine ve Teams'lerine doğal dilde soru sorabildiği bir AI asistanı. AI modeli kendimiz geliştirilmez; dış bir API (Claude) kullanılır **[Karar]**.
+Hareket şirketi için, çalışanların şirket bilgilerine (SharePoint, şirket dosya sunucusu), kendi maillerine ve Teams'lerine doğal dilde soru sorabildiği bir AI asistanı. AI modeli kendimiz geliştirilmez; dış bir API (Claude veya Gemini, admin seçer — bkz. 18) kullanılır **[Karar]**.
 
 Sistemin en önemli noktası **şirket bilgisine erişim** ve bu erişimin **yetkiye uygun** olmasıdır: bir çalışan, müdürünün belgelerini AI aracılığıyla da göremez **[Karar]**.
 
@@ -28,7 +28,7 @@ Kod geliştirici tarafından teslim edilir; kurulum ve tüm API anahtarlarının
 
 - AI'nın kendi başına işlem yapması (onaysız mail gönderme, toplantı kurma, takvim değişikliği).
 - Teams içinde bot olarak çalışma (ileride eklenebilir).
-- Birden fazla AI sağlayıcı (mimari buna açık yazılır, ilk sürümde yalnızca Claude) **[Öneri]**.
+- İki sağlayıcıdan (Claude, Gemini) fazlası; aynı anda birden fazla sağlayıcıyla yanıt üretme (bkz. 18).
 - CRM/ERP vb. ek bağlantılar.
 - Çok şirketli (SaaS) yapı — sistem tek şirket içindir.
 - Mobil uygulama (web arayüzü mobilde düzgün görünür, o kadar).
@@ -204,7 +204,7 @@ Admin panelden şirket hakkında genel bir metin (ne iş yapar, üslup, kısaltm
 | Kullanıcılar | Liste, departman/rol atama, sistem yetkisi, pasif yapma, test (yerel) kullanıcı ekleme |
 | Departmanlar / Roller | Ekle, düzenle, sil |
 | Bilgi kaynakları | SharePoint site seçimi; SMB ve yerel klasör bağlantıları; mod seçimi; panel kuralları; senkron sıklığı; indeks durumu; "herkese açık" raporu; "şimdi senkronla" |
-| Entegrasyonlar / API ayarları | Claude API anahtarı + model seçimi; Microsoft (Tenant ID, Client ID, Client Secret); SMB bilgileri (adres, paylaşım, kullanıcı, şifre). Her biri için **"Bağlantıyı test et"** |
+| Entegrasyonlar / API ayarları | Aktif AI sağlayıcı seçimi (Claude / Gemini); Claude API anahtarı + model seçimi; Gemini API anahtarı + model seçimi; Microsoft (Tenant ID, Client ID, Client Secret); SMB bilgileri (adres, paylaşım, kullanıcı, şifre). Her biri için **"Bağlantıyı test et"** |
 | Asistanlar | Departman asistanları ve şablonlar |
 | Şirket tanıtımı | Sistem talimatı metni |
 | Limitler | Kullanıcı/departman aylık limitleri, model fiyat tablosu |
@@ -245,7 +245,7 @@ Admin panelden şirket hakkında genel bir metin (ne iş yapar, üslup, kısaltm
 İlk açılışta:
 1. **Admin hesabı oluştur — zorunlu.** Atlanamaz.
 2. Microsoft bağlantısı (Entra uygulama kaydı adımları ekran ekran + izin listesi) — **Atla**.
-3. Claude API anahtarı + model — **Atla**.
+3. AI sağlayıcı seçimi (Claude veya Gemini) + o sağlayıcının API anahtarı + model — **Atla**.
 4. Dosya sunucusu bağlantısı + yetki modu — **Atla**.
 
 Atlanan her adım panelden daha sonra yapılabilir. Eksik ayarlar panel göstergesinde "yapılandırılmadı" olarak görünür. AI anahtarı girilmemişse sohbet ekranı "AI henüz yapılandırılmadı" mesajı gösterir.
@@ -286,6 +286,12 @@ Atlanan her adım panelden daha sonra yapılabilir. Eksik ayarlar panel gösterg
 - Geliştirici kendi Microsoft 365 deneme/geliştirici ortamını açar; SharePoint, mail ve Teams özellikleri orada uçtan uca denenir.
 - Geliştirme Docker profili bir **Samba konteyneri** içerir; SMB bağlantısı ve panel kuralları modu gerçek SMB üzerinden denenir.
 - Windows yetkileri modu: deneme ortamında AD senkronu olmayacağından, NTFS yetki okuma ve SID eşleştirme mantığı sentetik verilerle otomatik testlerle doğrulanır; gerçek ortamda ilk denemede ön kontrol ekranı ayrıntılı teşhis gösterir.
+
+## 18. Ek: Gemini desteği ve abonelik sorusu **[Karar]** (2026-12-20)
+
+- **Sağlayıcılar:** Claude (Anthropic API) ve Google Gemini (Gemini API). Admin ikisinin de anahtarını girebilir; **aktif sağlayıcı** panelden tek seçimle belirlenir (varsayılan Claude). Sohbet (Aşama 2) yalnızca aktif sağlayıcıyı kullanır. Sağlayıcı katmanı soyut yazılır.
+- **Gemini anahtarı:** Google AI Studio / faturalandırması açık bir Google Cloud projesinden alınır. Gemini API'nin ücretsiz katmanında Google gönderilen içeriği ürünlerini geliştirmek için kullanabilir ve insan inceleyiciler okuyabilir; ücretli katmanda kullanmaz. Panelde bu uyarı gösterilir; şirket verisi için ücretli proje şarttır.
+- **Abonelik (claude.ai / Gemini aboneliği):** Uygulamaya bağlanamaz. Anthropic, claude.ai girişinin üçüncü taraf uygulamalarda kullanılmasına ve bu bilgilerin saklanmasına izin vermez; uygulamalar Console API anahtarı kullanır. Hareket'in planı Enterprise olduğundan plana dahil aylık API kredisi yoktur (yalnızca Max/Ultra/Team'de var); API kullanımı Console organizasyonuna ayrıca faturalanır. KVKK bilgilendirme metni aktif sağlayıcıya göre yazılır.
 
 ## 17. Geliştiriciye (builder) bırakılanlar
 

@@ -3,7 +3,7 @@
 Şirket içi dosya ve e-posta verisi üzerinde, kullanıcı yetkilerine saygı duyan yapay zekâ asistanı.
 Bu depo Aşama 1'i (temel: kurulum sihirbazı, giriş, yönetim paneli, entegrasyon ayarları) içerir.
 
-API anahtarları (Claude, Microsoft 365 vb.) **yalnızca yönetim panelinden** girilir; `.env` dosyasına,
+API anahtarları (Claude, Gemini, Microsoft 365 vb.) **yalnızca yönetim panelinden** girilir; `.env` dosyasına,
 koda veya komut satırına yazılmaz. Panelde kaydedilen anahtarlar şifreli saklanır ve arayüzde yalnızca son 4 karakteri görünür.
 
 ## Gereksinimler
@@ -36,6 +36,13 @@ Yönetici hesabı zorunludur; Microsoft 365 ve yapay zekâ adımları "Atla" ile
 
 > **Güvenlik:** Kurulumdan hemen sonra admin hesabını oluşturun; kurulum tamamlanana kadar sistemi dışarıya açmayın.
 > Kurulum sihirbazı ilk admin oluşturulana kadar herkese açıktır.
+
+### Yapay zekâ sağlayıcısı
+
+**Yönetim → Entegrasyonlar → Yapay zekâ sağlayıcısı** bölümünden Claude veya Google Gemini seçilir; sohbet seçili sağlayıcıyla çalışır.
+
+- **Claude:** Anahtar Claude Console'dan (platform.claude.com → API Keys) alınır. claude.ai aboneliği (Pro/Team/Enterprise) uygulamaya bağlanamaz; API kullanımı Console hesabına ayrıca faturalanır.
+- **Gemini:** Anahtar faturalandırması açık bir Google Cloud projesinden (Google AI Studio) alınır. Ücretsiz katmanda Google gönderilen içeriği ürünlerini geliştirmek için kullanabilir; şirket verisi için ücretsiz anahtar kullanmayın.
 
 ### HTTPS
 

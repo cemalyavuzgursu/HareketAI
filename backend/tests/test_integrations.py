@@ -14,6 +14,10 @@ MS_ORG = "https://graph.microsoft.com/v1.0/organization"
 URL = "/api/admin/integrations"
 
 
+def _by_key(views, key):
+    return next(v for v in views if v["key"] == key)
+
+
 def _field(view, name):
     return next(f for f in view["fields"] if f["name"] == name)
 
@@ -22,10 +26,10 @@ async def test_list_unconfigured(admin_client):
     r = await admin_client.get(URL)
     assert r.status_code == 200
     views = r.json()
-    assert [v["key"] for v in views] == ["anthropic", "microsoft"]
-    assert all(v["configured"] is False for v in views)
-    assert _field(views[0], "model")["value"] == "claude-sonnet-5-5"
-    assert _field(views[0], "model")["options"] == [
+    assert [v["key"] for v in views] == ["ai", "anthropic", "gemini", "microsoft"]
+    assert all(v["configured"] is False for v in views[1:])
+    assert _field(views[1], "model")["value"] == "claude-sonnet-5-5"
+    assert _field(views[1], "model")["options"] == [
         "claude-opus-5-5",
         "claude-sonnet-5-5",
         "claude-haiku-5-5",
@@ -39,7 +43,7 @@ async def test_save_and_view_masks_secret(admin_client, db):
     assert r.json()["configured"] is True
     r = await admin_client.get(URL)
     assert SECRET not in r.text
-    f = _field(r.json()[0], "api_key")
+    f = _field(_by_key(r.json(), "anthropic"), "api_key")
     assert f["masked"] == "••••a3F9"
     assert f["value"] is None
     row = (await db.execute(select(IntegrationSetting))).scalar_one()
@@ -72,7 +76,7 @@ async def test_get_values_returns_default_for_unset(admin_client, db):
     vals = await get_integration_values(db, "anthropic")
     assert vals["model"] == "claude-sonnet-5-5"
     r = await admin_client.get(URL)
-    assert r.json()[0]["configured"] is True
+    assert _by_key(r.json(), "anthropic")["configured"] is True
 
 
 async def test_unknown_field_422(admin_client):
@@ -100,7 +104,7 @@ async def test_master_key_lost_reports_secret_unreadable(admin_client, db, tmp_p
     (tmp_path / "master.key").unlink()
     r = await admin_client.get(URL)
     assert r.status_code == 200
-    v = r.json()[0]
+    v = _by_key(r.json(), "anthropic")
     assert v["error"] == "secret_unreadable"
     assert v["configured"] is False
     assert _field(v, "api_key")["masked"] is None
@@ -325,7 +329,7 @@ async def test_wrong_size_master_key_on_view(admin_client, tmp_path):
     (tmp_path / "master.key").write_bytes(b"short")
     r = await admin_client.get(URL)
     assert r.status_code == 200
-    assert r.json()[0]["error"] == "secret_unreadable"
+    assert _by_key(r.json(), "anthropic")["error"] == "secret_unreadable"
 
 
 async def test_unreadable_master_key_file_on_view(admin_client, tmp_path):
@@ -335,7 +339,7 @@ async def test_unreadable_master_key_file_on_view(admin_client, tmp_path):
     key.mkdir()  # reading it now raises OSError (IsADirectoryError)
     r = await admin_client.get(URL)
     assert r.status_code == 200
-    assert r.json()[0]["error"] == "secret_unreadable"
+    assert _by_key(r.json(), "anthropic")["error"] == "secret_unreadable"
     r = await admin_client.put(f"{URL}/anthropic", json={"values": {"api_key": SECRET}})
     assert r.status_code == 500
     assert r.json() == {"detail": "master_key_invalid"}

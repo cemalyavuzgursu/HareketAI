@@ -111,8 +111,35 @@ test("AI anahtarı kaydedilir, maskelenir, boş kaydetmek silmez", async ({ page
   await expect(claude.getByLabel("Model")).toHaveValue("claude-opus-5-5");
 
   await open(page, "/admin");
-  const card = page.getByRole("region", { name: "Claude (AI)" });
+  const card = page.getByRole("region", { name: "Yapay zekâ: Claude (Anthropic)" });
   await expect(card.getByText("Yapılandırıldı", { exact: true })).toBeVisible();
+});
+
+test("kurulumda Gemini seçilir; sağlayıcı ve anahtar kaydedilir", async ({ page }) => {
+  await open(page, "/setup/ai");
+  await page.getByLabel("Sağlayıcı").selectOption("gemini");
+  await expect(page.getByText("Ücretsiz katmanda Google")).toBeVisible();
+  await expect(page.getByLabel("Model")).toHaveValue("gemini-helium");
+  await page.getByLabel("API anahtarı").fill("AIzaSyTest-0000b7Q2");
+  await page.getByRole("button", { name: "Kaydet" }).click();
+  await expect(page).toHaveURL(/\/admin$/);
+
+  const card = page.getByRole("region", { name: "Yapay zekâ: Google Gemini" });
+  await expect(card.getByText("Yapılandırıldı", { exact: true })).toBeVisible();
+
+  await open(page, "/admin/integrations");
+  const provider = page.getByRole("region", { name: "Yapay zekâ sağlayıcısı" });
+  await expect(provider.getByLabel("Aktif sağlayıcı")).toHaveValue("gemini");
+  await expect(provider.getByRole("button", { name: "Bağlantıyı test et" })).toHaveCount(0);
+  const gemini = page.getByRole("region", { name: "Google Gemini (AI)" });
+  await expect(gemini.getByLabel("API anahtarı")).toHaveAttribute("placeholder", /••••b7Q2/);
+
+  await provider.getByLabel("Aktif sağlayıcı").selectOption("anthropic");
+  await provider.getByRole("button", { name: "Kaydet" }).click();
+  await open(page, "/admin");
+  await expect(page.getByRole("region", { name: "Yapay zekâ: Claude (Anthropic)" })).toContainText(
+    "Yapılandırılmadı",
+  );
 });
 
 test("entegrasyon sayfası: yedekleme notu ve geçersiz karakter uyarısı", async ({ page }) => {
