@@ -16,6 +16,7 @@ from app.security.crypto import (
 )
 
 SECRET_UNREADABLE = "secret_unreadable"
+PROVIDER_NOT_CONFIGURED = "provider_not_configured"
 INVALID_VALUE = "invalid_value"
 MASTER_KEY_INVALID = "master_key_invalid"
 
@@ -81,7 +82,9 @@ def clean_values(defn: IntegrationDef, values: dict[str, str]) -> dict[str, str]
 
 def _plain_value(f: FieldDef, stored: dict) -> str | None:
     v = stored.get(f.name)
-    return v if v else f.default
+    if not v or (f.options is not None and v not in f.options):
+        return f.default  # unset, or an option that no longer exists (e.g. a retired model)
+    return v
 
 
 async def get_integration_view(db: AsyncSession, key: str) -> dict:
@@ -138,6 +141,10 @@ async def save_integration(
     defn = get_definition(key)
     by_name = {f.name: f for f in defn.fields}
     values = clean_values(defn, values)
+    if key == "ai" and values.get("provider"):
+        # Activating a provider with no usable key would only break the chat later.
+        if not (await get_integration_view(db, values["provider"]))["configured"]:
+            raise HTTPException(status_code=422, detail=PROVIDER_NOT_CONFIGURED)
 
     # Create-if-missing then lock, so concurrent first saves don't collide.
     await db.execute(pg_insert(IntegrationSetting).values(key=key).on_conflict_do_nothing())

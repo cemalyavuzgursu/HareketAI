@@ -20,6 +20,7 @@ const MESSAGES: Record<string, string> = {
   unknown_role: "Seçilen rol bulunamadı.",
   not_local_user: "Bu işlem yalnızca yerel hesaplar için geçerli.",
   invalid_value: "Değer geçersiz karakterler içeriyor (boşluk, görünmeyen karakter vb.).",
+  provider_not_configured: "Önce bu sağlayıcının API anahtarını girip kaydedin.",
   master_key_invalid:
     "Sunucudaki şifreleme anahtarı dosyası bozuk veya erişilemiyor. Sistem yöneticisine başvurun.",
   // yalnızca arayüzde üretilir (giriş/kurulum sonrası /auth/me 401)

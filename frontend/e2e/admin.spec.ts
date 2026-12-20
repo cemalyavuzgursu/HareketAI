@@ -120,6 +120,9 @@ test("kurulumda Gemini seçilir; sağlayıcı ve anahtar kaydedilir", async ({ p
   await page.getByLabel("Sağlayıcı").selectOption("gemini");
   await expect(page.getByText("Ücretsiz katmanda Google")).toBeVisible();
   await expect(page.getByLabel("Model")).toHaveValue("gemini-helium");
+  await page.getByRole("button", { name: "Kaydet" }).click();
+  await expect(page.getByText("Önce bu sağlayıcının API anahtarını girip kaydedin.")).toBeVisible();
+  await expect(page).toHaveURL(/\/setup\/ai$/);
   await page.getByLabel("API anahtarı").fill("AIzaSyTest-0000b7Q2");
   await page.getByRole("button", { name: "Kaydet" }).click();
   await expect(page).toHaveURL(/\/admin$/);
@@ -134,12 +137,14 @@ test("kurulumda Gemini seçilir; sağlayıcı ve anahtar kaydedilir", async ({ p
   const gemini = page.getByRole("region", { name: "Google Gemini (AI)" });
   await expect(gemini.getByLabel("API anahtarı")).toHaveAttribute("placeholder", /••••b7Q2/);
 
+  // Anahtarı olmayan sağlayıcı etkinleştirilemez.
   await provider.getByLabel("Aktif sağlayıcı").selectOption("anthropic");
   await provider.getByRole("button", { name: "Kaydet" }).click();
-  await open(page, "/admin");
-  await expect(page.getByRole("region", { name: "Yapay zekâ: Claude (Anthropic)" })).toContainText(
-    "Yapılandırılmadı",
-  );
+  await expect(provider.getByText("Önce bu sağlayıcının API anahtarını girip kaydedin.")).toBeVisible();
+
+  // Sihirbaz yeniden açılınca kayıtlı sağlayıcıyla gelir.
+  await open(page, "/setup/ai");
+  await expect(page.getByLabel("Sağlayıcı")).toHaveValue("gemini");
 });
 
 test("entegrasyon sayfası: yedekleme notu ve geçersiz karakter uyarısı", async ({ page }) => {
